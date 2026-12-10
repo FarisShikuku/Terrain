@@ -1,0 +1,6 @@
+{
+  "name": "Apex 3D Assets",
+  "description": "Modular 3D asset explorer featuring Vulkan 1.3 procedural engine (Sascha Willems architecture), modular road civil engineering components (bridges, toll plazas, tunnels, flyover interchanges, retaining walls), catenary cables, and connected highway scenes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

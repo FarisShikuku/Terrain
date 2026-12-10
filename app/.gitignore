@@ -1,0 +1,14 @@
+build/
+/build/
+.cxx/
+.externalNativeBuild/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+*.dex
+*.so
+*.o
+*.a
+*.ninja
+*.log

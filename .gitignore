@@ -1,0 +1,83 @@
+# Built application files
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.hprof
+
+# Gradle & Build caches
+.gradle/
+.kotlin/
+build/
+/build/
+**/build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+app/.cxx/
+.build-outputs/
+/.build-outputs/
+
+# Local configuration and credentials
+local.properties
+/local.properties
+.env
+.env.local
+.env.*.local
+debug.keystore
+debug.keystore.base64
+*.jks
+*.keystore
+keystore.properties
+
+# Android Studio / IntelliJ IDEA
+*.iml
+*.ipr
+*.iws
+.idea/
+/.idea/
+
+# VS Code
+.vscode/
+
+# Python scripts caches & venv
+__pycache__/
+*.py[cod]
+*.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Native C/C++ & CMake
+CMakeCache.txt
+CMakeFiles/
+cmake-build-*/
+*.ninja
+.ninja_*
+*.o
+*.obj
+*.so
+*.a
+
+# Unused legacy pipeline chunk dumps (active packs live in native-assets/assets/terrain_grid/)
+native-assets/src/terrain/game_terrain/kenya_magadi_50km/output/
+native-assets/src/terrain/game_terrain/kenya_magadi_50km/jsons/
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+*~
+*.swp
+*.swo
+
+# AI Studio platform internal files, chat screenshots & logs
+/.aistudio/
+public/assets/aistudio/
+*.log
