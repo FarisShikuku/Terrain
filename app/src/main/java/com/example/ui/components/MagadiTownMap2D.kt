@@ -125,6 +125,37 @@ fun MagadiTownMap2D(
         )
     }
 
+    val buildingBounds = remember(orderedBuildings) {
+        FloatArray(orderedBuildings.size * 4).also { arr ->
+            for (i in orderedBuildings.indices) {
+                val b = orderedBuildings[i].bldg
+                var minBx = Float.MAX_VALUE
+                var maxBx = -Float.MAX_VALUE
+                var minBy = Float.MAX_VALUE
+                var maxBy = -Float.MAX_VALUE
+                for (pt in b.polygon) {
+                    if (pt.xM < minBx) minBx = pt.xM
+                    if (pt.xM > maxBx) maxBx = pt.xM
+                    if (pt.yM < minBy) minBy = pt.yM
+                    if (pt.yM > maxBy) maxBy = pt.yM
+                }
+                if (b.hasFence && b.fencePolygon.isNotEmpty()) {
+                    for (fpt in b.fencePolygon) {
+                        if (fpt.xM < minBx) minBx = fpt.xM
+                        if (fpt.xM > maxBx) maxBx = fpt.xM
+                        if (fpt.yM < minBy) minBy = fpt.yM
+                        if (fpt.yM > maxBy) maxBy = fpt.yM
+                    }
+                }
+                val idx = i * 4
+                arr[idx] = minBx
+                arr[idx + 1] = maxBx
+                arr[idx + 2] = minBy
+                arr[idx + 3] = maxBy
+            }
+        }
+    }
+
     val (landmarkCandidates, infraPois) = remember(bundle?.pois, orderedBuildings) {
         val infraCats = setOf(
             "gate", "bollard", "lift_gate", "toll_booth",
@@ -184,9 +215,10 @@ fun MagadiTownMap2D(
         }
 
         candidates.sortWith(
-            compareByDescending<MagadiLandmarkCandidate> { it.style.priority }
+            compareByDescending<MagadiLandmarkCandidate> { it.style.kind == GisLandmarkKind.PLACE_SETTLEMENT }
+                .thenByDescending { it.label.isNotBlank() && !it.label.contains('#') && !it.label.startsWith("Unnamed ") }
+                .thenByDescending { it.style.priority }
                 .thenByDescending { it.isFromPoi }
-                .thenByDescending { it.label.isNotBlank() && !it.label.contains('#') }
         )
         candidates to infra
     }
@@ -349,6 +381,37 @@ fun MagadiTownMap2D(
                 }
             }
 
+            // 1c. Extracted OSM Rivers, Streams & Seasonal Waterways (.bin v3)
+            if (showWater && bundle != null && bundle.waterways.isNotEmpty()) {
+                val wwPath = Path()
+                for (ww in bundle.waterways) {
+                    if (ww.nodes.size < 2) continue
+                    val minWx = ww.nodes.minOf { it.xM }
+                    val maxWx = ww.nodes.maxOf { it.xM }
+                    val minWy = ww.nodes.minOf { it.yM }
+                    val maxWy = ww.nodes.maxOf { it.yM }
+                    if (maxWx < minX || minWx > maxX || maxWy < minY || minWy > maxY) continue
+
+                    val screenPts = ArrayList<Offset>(ww.nodes.size)
+                    for (pt in ww.nodes) {
+                        screenPts.add(Offset(toScreenX(pt.xM), toScreenY(pt.yM)))
+                    }
+                    drawWaterway2D(
+                        pts = screenPts,
+                        waterwayType = ww.waterwayType,
+                        widthM = ww.widthM,
+                        isIntermittent = ww.isIntermittent,
+                        isTunnel = ww.isTunnel,
+                        pxPerMeter = pxPerMeter,
+                        pathBuffer = wwPath
+                    )
+                    if (!hideAllText && ww.name.isNotBlank() && !ww.name.startsWith("Unnamed") && !ww.name.contains('#')) {
+                        val midPt = ww.nodes[ww.nodes.size / 2]
+                        waterLabelTargets.add(Triple(ww.name, midPt.xM, midPt.yM))
+                    }
+                }
+            }
+
             // 2. Topographic Contour Isolines + Exact Lake Level Shoreline Contour
             if ((showContours || showWater) && raster != null && raster.cols >= 2 && raster.rows >= 2) {
                 if (showContours) {
@@ -465,13 +528,15 @@ fun MagadiTownMap2D(
             // 5. Extracted OSM Compounds & Buildings (Compounds drawn first, landmarks tinted by .bin classification)
             if (showBuildings && orderedBuildings.isNotEmpty()) {
                 val bPath = Path()
-                for (item in orderedBuildings) {
+                for (bi in orderedBuildings.indices) {
+                    val item = orderedBuildings[bi]
                     val b = item.bldg
                     if (b.polygon.size < 3) continue
-                    val minBx = b.polygon.minOf { it.xM }
-                    val maxBx = b.polygon.maxOf { it.xM }
-                    val minBy = b.polygon.minOf { it.yM }
-                    val maxBy = b.polygon.maxOf { it.yM }
+                    val bb = bi * 4
+                    val minBx = buildingBounds[bb]
+                    val maxBx = buildingBounds[bb + 1]
+                    val minBy = buildingBounds[bb + 2]
+                    val maxBy = buildingBounds[bb + 3]
                     if (maxBx < minX || minBx > maxX || maxBy < minY || minBy > maxY) continue
 
                     val isSel = selectedBuilding?.osmId == b.osmId
@@ -610,7 +675,7 @@ fun MagadiTownMap2D(
             }
 
             if ((showPois || showBuildings) && landmarkCandidates.isNotEmpty()) {
-                val maxLabels = if (viewWidthM > 1400f) 32 else 65
+                val maxLabels = if (viewWidthM > 1400f) 44 else 80
                 var drawnLabels = 0
                 val textSz = if (viewWidthM <= 450f) 21f else 19.5f
                 for (cand in landmarkCandidates) {
@@ -620,9 +685,10 @@ fun MagadiTownMap2D(
                     val py = toScreenY(cand.yM)
                     if (px < 8f || px > cw - 8f || py < 14f || py > ch - 8f) continue
 
+                    val isNamedReal = cand.label.isNotBlank() && !cand.label.contains('#') && !cand.label.startsWith("Unnamed ")
                     val isMajorLandmark = cand.style.kind != GisLandmarkKind.GENERIC
                     val canTryLabel = !hideAllText && drawnLabels < maxLabels &&
-                        (isMajorLandmark || cand.isFromPoi || viewWidthM <= 450f)
+                        (isNamedReal && (isMajorLandmark || cand.isFromPoi) || viewWidthM <= 500f)
 
                     if (canTryLabel) {
                         val placed = drawLandmarkPinAndLabel(

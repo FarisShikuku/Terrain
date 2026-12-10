@@ -130,6 +130,19 @@ data class C58WaterPolygon(
     val meanElevM: Float
 )
 
+data class C58ExtractedWaterway(
+    val osmId: Long,
+    val name: String,
+    val waterwayType: String,
+    val widthM: Float,
+    val lengthM: Float,
+    val sectorIndex: Int,
+    val isIntermittent: Boolean = false,
+    val isTunnel: Boolean = false,
+    val midCoord: C58Coord,
+    val nodes: List<C58Coord>
+)
+
 data class C58DemGrid(
     val source: String,
     val nativeResolutionM: Float = 19.0f,
@@ -162,6 +175,7 @@ data class C58CorridorMetadata(
     val rightSideHouseCount: Int = 0,
     val totalHouseAreaM2: Float = 0f,
     val waterCount: Int = 0,
+    val waterwayCount: Int = 0,
     val poiCount: Int = 0,
     val elevMinM: Float = 596f,
     val elevMaxM: Float = 1820f,
@@ -179,7 +193,8 @@ data class C58CorridorBundle(
     val roads: List<C58ExtractedRoad>,
     val houses: List<C58ExtractedHouse>,
     val pois: List<C58ExtractedPoi>,
-    val waterPolygons: List<C58WaterPolygon> = emptyList()
+    val waterPolygons: List<C58WaterPolygon> = emptyList(),
+    val waterways: List<C58ExtractedWaterway> = emptyList()
 )
 
 sealed interface C58ExtractionUiState {

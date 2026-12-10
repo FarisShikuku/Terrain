@@ -179,6 +179,18 @@ data class TerrainRoadSeg3D(
     val isSelected: Boolean = false
 )
 
+data class TerrainWaterwaySeg3D(
+    val x0: Float,
+    val y0: Float,
+    val z0: Float,
+    val x1: Float,
+    val y1: Float,
+    val z1: Float,
+    val widthM: Float = 4f,
+    val isRiver: Boolean = false,
+    val isIntermittent: Boolean = false
+)
+
 enum class RoadSymbolType3D {
     ROUTE_SHIELD,
     DIRECTION_ARROW,

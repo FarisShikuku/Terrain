@@ -1813,48 +1813,49 @@ fun Terrain3DCanvas(
                         }
                     }
 
-                    // 7c. Road-Collision-Free Perimeter Fence Geometry (leaving gate bay open)
+                    // 7c. Road-Collision-Free Perimeter Fence Geometry (complete closed loop split cleanly at gate bay)
                     if (bldg.hasFence && bldg.fenceCornersXZ.size >= 3 && bldg.fenceHeightSceneY > 0.05f) {
                         val fc = bldg.fenceCornersXZ
                         val nf = fc.size
                         val fH = bldg.fenceHeightSceneY
                         val fColor = fenceToneFor(bldg.fenceType, bldg.isSelected)
                         val fEdgeColor = if (bldg.isSelected) Color.White else Color(0xFF1A242B)
-                        val gx = bldg.gatePosXZ?.first ?: Float.NaN
-                        val gz = bldg.gatePosXZ?.second ?: Float.NaN
-                        val gateHalfSq = (max(0.16f, bldg.gateWidthScene * 0.52f)).let { it * it }
-                        val fBaseProj = fc.map { (fx, fz) -> project3D(fx, safeBaseY, fz) }
-                        val fTopProj = fc.map { (fx, fz) -> project3D(fx, safeBaseY + fH, fz) }
+                        val gx = if (bldg.hasGate) bldg.gatePosXZ?.first else null
+                        val gz = if (bldg.hasGate) bldg.gatePosXZ?.second else null
                         for (k in 0 until nf) {
                             val next = (k + 1) % nf
                             val (fx0, fz0) = fc[k]
                             val (fx1, fz1) = fc[next]
-                            val mx = (fx0 + fx1) * 0.5f
-                            val mz = (fz0 + fz1) * 0.5f
-                            if (bldg.hasGate && gx.isFinite() && gz.isFinite()) {
-                                val dxG = mx - gx
-                                val dzG = mz - gz
-                                if (dxG * dxG + dzG * dzG < gateHalfSq) continue
-                            }
-                            val p0 = fBaseProj[k]
-                            val p1 = fBaseProj[next]
-                            val p2 = fTopProj[next]
-                            val p3 = fTopProj[k]
-                            val dist = ((p0.third + p1.third + p2.third + p3.third) * 0.25f).finiteOr(1000f)
-                            bldgFaces.add(
-                                BuildingDrawFace(
-                                    pts = listOf(
-                                        Offset(p0.first, p0.second),
-                                        Offset(p1.first, p1.second),
-                                        Offset(p2.first, p2.second),
-                                        Offset(p3.first, p3.second)
-                                    ),
-                                    fillColor = fColor,
-                                    strokeColor = fEdgeColor,
-                                    strokeWidth = 0.85f,
-                                    dist = dist
-                                )
+                            val subSegs = splitFenceEdgeAroundGate(
+                                ax = fx0,
+                                ay = fz0,
+                                bx = fx1,
+                                by = fz1,
+                                gateX = gx,
+                                gateY = gz,
+                                gateWidth = bldg.gateWidthScene
                             )
+                            for (seg in subSegs) {
+                                val p0 = project3D(seg.ax, safeBaseY, seg.ay)
+                                val p1 = project3D(seg.bx, safeBaseY, seg.by)
+                                val p2 = project3D(seg.bx, safeBaseY + fH, seg.by)
+                                val p3 = project3D(seg.ax, safeBaseY + fH, seg.ay)
+                                val dist = ((p0.third + p1.third + p2.third + p3.third) * 0.25f).finiteOr(1000f)
+                                bldgFaces.add(
+                                    BuildingDrawFace(
+                                        pts = listOf(
+                                            Offset(p0.first, p0.second),
+                                            Offset(p1.first, p1.second),
+                                            Offset(p2.first, p2.second),
+                                            Offset(p3.first, p3.second)
+                                        ),
+                                        fillColor = fColor,
+                                        strokeColor = fEdgeColor,
+                                        strokeWidth = 0.85f,
+                                        dist = dist
+                                    )
+                                )
+                            }
                         }
                     }
 

@@ -277,6 +277,7 @@ class C58CorridorRepository(private val context: Context) {
             put("road_count", bundle.roads.size)
             put("house_count", bundle.houses.size)
             put("poi_count", bundle.pois.size)
+            put("waterway_count", bundle.waterways.size)
             put("binary_served", bundle.metadata.isBinaryServed)
         }
         root.put("metadata", meta)
@@ -458,6 +459,39 @@ class C58CorridorRepository(private val context: Context) {
                         JSONObject().apply {
                             put("type", "Point")
                             put("coordinates", JSONArray().put(poi.coord.lon).put(poi.coord.lat))
+                        }
+                    )
+                }
+            )
+        }
+
+        // Waterways (Rivers & Streams)
+        for (ww in bundle.waterways) {
+            if (ww.nodes.size < 2) continue
+            val coords = JSONArray()
+            for (n in ww.nodes) {
+                coords.put(JSONArray().put(n.lon).put(n.lat))
+            }
+            val props = JSONObject().apply {
+                put("feature_class", "waterway")
+                put("osm_id", ww.osmId)
+                put("name", ww.name)
+                put("waterway_type", ww.waterwayType)
+                put("sector", ww.sectorIndex)
+                put("width_m", ww.widthM.toDouble())
+                put("length_m", ww.lengthM.toDouble())
+                put("intermittent", ww.isIntermittent)
+                put("tunnel", ww.isTunnel)
+            }
+            features.put(
+                JSONObject().apply {
+                    put("type", "Feature")
+                    put("properties", props)
+                    put(
+                        "geometry",
+                        JSONObject().apply {
+                            put("type", "LineString")
+                            put("coordinates", coords)
                         }
                     )
                 }
@@ -1093,6 +1127,41 @@ class C58CorridorRepository(private val context: Context) {
                 )
             }
 
+            // Waterways (Rivers & Streams, binary v3)
+            val waterways = if (version >= 3 && buf.remaining() >= 4) {
+                val wwCount = buf.int
+                val list = ArrayList<C58ExtractedWaterway>(wwCount)
+                for (i in 0 until wwCount) {
+                    val wid = buf.long
+                    val wname = readString(buf)
+                    val wtype = readString(buf)
+                    val wflags = buf.get().toInt() and 0xFF
+                    val secIdx = buf.get().toInt() and 0xFF
+                    val wwidth = buf.float
+                    val wlen = buf.float
+                    val midCoord = readPt4()
+                    val ptCount = buf.short.toInt() and 0xFFFF
+                    val wnodes = List(ptCount) { readPt4() }
+                    list.add(
+                        C58ExtractedWaterway(
+                            osmId = wid,
+                            name = wname,
+                            waterwayType = wtype,
+                            widthM = wwidth,
+                            lengthM = wlen,
+                            sectorIndex = secIdx,
+                            isIntermittent = (wflags and 1) != 0,
+                            isTunnel = (wflags and 2) != 0,
+                            midCoord = midCoord,
+                            nodes = wnodes
+                        )
+                    )
+                }
+                list
+            } else {
+                emptyList()
+            }
+
             val metadata = C58CorridorMetadata(
                 routeName = routeName,
                 isLiveOsmCenterline = liveClFlag != 0,
@@ -1109,6 +1178,7 @@ class C58CorridorRepository(private val context: Context) {
                 rightSideHouseCount = rightCount,
                 totalHouseAreaM2 = totalHouseArea.toFloat(),
                 waterCount = waters.size,
+                waterwayCount = waterways.size,
                 poiCount = pois.size,
                 elevMinM = elevMinM,
                 elevMaxM = elevMaxM,
@@ -1126,7 +1196,8 @@ class C58CorridorRepository(private val context: Context) {
                 roads = roads,
                 houses = houses,
                 pois = pois,
-                waterPolygons = waters
+                waterPolygons = waters,
+                waterways = waterways
             )
         }
     }

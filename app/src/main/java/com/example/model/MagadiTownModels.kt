@@ -140,6 +140,17 @@ data class ExtractedWaterPolygon(
     val meanElevM: Float
 )
 
+data class ExtractedWaterway(
+    val osmId: Long,
+    val name: String,
+    val waterwayType: String,
+    val widthM: Float,
+    val lengthM: Float,
+    val isIntermittent: Boolean = false,
+    val isTunnel: Boolean = false,
+    val nodes: List<MagadiGeoCoord>
+)
+
 data class DemControlGrid(
     val source: String,
     val nativeResolutionM: Float = 9.5f,
@@ -166,6 +177,7 @@ data class MagadiTownMetadata(
     val buildingCount: Int = 0,
     val totalBuildingFootprintM2: Float = 0f,
     val waterCount: Int = 0,
+    val waterwayCount: Int = 0,
     val poiCount: Int = 0,
     val elevMinM: Float = 595f,
     val elevMaxM: Float = 720f,
@@ -180,7 +192,8 @@ data class MagadiTownBundle(
     val roads: List<ExtractedRoadWay>,
     val buildings: List<ExtractedBuilding>,
     val pois: List<ExtractedPoiMetadata>,
-    val waterPolygons: List<ExtractedWaterPolygon> = emptyList()
+    val waterPolygons: List<ExtractedWaterPolygon> = emptyList(),
+    val waterways: List<ExtractedWaterway> = emptyList()
 )
 
 sealed interface MagadiExtractionUiState {

@@ -644,13 +644,6 @@ void C58CorridorEngine::evaluateWaterAndElevation(
         return;
     }
 
-    if (land < m_lakeLevelAslM && proj.chainageM < 18000.0) {
-        outElevM = land;
-        outWaterDepthM = m_lakeLevelAslM - land;
-        outIsWater = true;
-        return;
-    }
-
     outElevM = land;
     outWaterDepthM = 0.0f;
     outIsWater = false;

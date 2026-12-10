@@ -213,6 +213,7 @@ class MagadiTownRepository(private val context: Context) {
             put("building_count", bundle.buildings.size)
             put("poi_count", bundle.pois.size)
             put("water_bodies", bundle.waterPolygons.size)
+            put("waterway_count", bundle.waterways.size)
             put("binary_served", bundle.metadata.isBinaryServed)
         }
         root.put("metadata", meta)
@@ -312,6 +313,35 @@ class MagadiTownRepository(private val context: Context) {
             val geom = JSONObject().apply {
                 put("type", "Point")
                 put("coordinates", JSONArray().put(poi.coord.lon).put(poi.coord.lat))
+            }
+            features.put(
+                JSONObject().apply {
+                    put("type", "Feature")
+                    put("properties", props)
+                    put("geometry", geom)
+                }
+            )
+        }
+
+        for (ww in bundle.waterways) {
+            if (ww.nodes.size < 2) continue
+            val coords = JSONArray()
+            for (n in ww.nodes) {
+                coords.put(JSONArray().put(n.lon).put(n.lat))
+            }
+            val props = JSONObject().apply {
+                put("feature_class", "waterway")
+                put("osm_id", ww.osmId)
+                put("name", ww.name)
+                put("waterway_type", ww.waterwayType)
+                put("width_m", ww.widthM.toDouble())
+                put("length_m", ww.lengthM.toDouble())
+                put("intermittent", ww.isIntermittent)
+                put("tunnel", ww.isTunnel)
+            }
+            val geom = JSONObject().apply {
+                put("type", "LineString")
+                put("coordinates", coords)
             }
             features.put(
                 JSONObject().apply {
@@ -714,6 +744,39 @@ class MagadiTownRepository(private val context: Context) {
                 )
             }
 
+            val waterways = if (version >= 3 && buf.remaining() >= 4) {
+                val wwCount = buf.int
+                val list = ArrayList<ExtractedWaterway>(wwCount)
+                for (i in 0 until wwCount) {
+                    val wid = buf.long
+                    val wname = readString(buf)
+                    val wtype = readString(buf)
+                    val wflags = buf.get().toInt() and 0xFF
+                    val wwidth = buf.float
+                    val wlen = buf.float
+                    val ptCount = buf.int
+                    val wnodes = ArrayList<MagadiGeoCoord>(ptCount)
+                    for (k in 0 until ptCount) {
+                        wnodes.add(coordFromLocal(buf.float, buf.float))
+                    }
+                    list.add(
+                        ExtractedWaterway(
+                            osmId = wid,
+                            name = wname,
+                            waterwayType = wtype,
+                            widthM = wwidth,
+                            lengthM = wlen,
+                            isIntermittent = (wflags and 1) != 0,
+                            isTunnel = (wflags and 2) != 0,
+                            nodes = wnodes
+                        )
+                    )
+                }
+                list
+            } else {
+                emptyList()
+            }
+
             val metadata = MagadiTownMetadata(
                 placeName = placeName,
                 extractedAtIso = extractedAtIso,
@@ -727,6 +790,7 @@ class MagadiTownRepository(private val context: Context) {
                 buildingCount = buildings.size,
                 totalBuildingFootprintM2 = totalBuildingArea.toFloat(),
                 waterCount = waters.size,
+                waterwayCount = waterways.size,
                 poiCount = pois.size,
                 elevMinM = demMin,
                 elevMaxM = demMax,
@@ -741,7 +805,8 @@ class MagadiTownRepository(private val context: Context) {
                 roads = roads,
                 buildings = buildings,
                 pois = pois,
-                waterPolygons = waters
+                waterPolygons = waters,
+                waterways = waterways
             )
         }
     }

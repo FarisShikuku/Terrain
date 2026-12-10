@@ -46,6 +46,11 @@ class GisSymbologyPaints {
 enum class GisLandmarkKind {
     PLACE_SETTLEMENT,
     FACTORY_INDUSTRIAL,
+    INDUSTRIAL_FACILITY,
+    PETROL_STATION,
+    WAREHOUSE_DEPOT,
+    SUPERMARKET_MALL,
+    MARKET_CENTER,
     POLICE,
     SCHOOL_EDUCATION,
     HOSPITAL_HEALTH,
@@ -73,6 +78,10 @@ fun classifyGisLandmark(
     val a = amenity.lowercase()
     val n = name.lowercase()
     val combined = "$t $a"
+    val canInferFromCommercialName = t in setOf(
+        "commercial", "retail", "shop", "shop_row", "commercial_block", "commercial_kiosk",
+        "kiosk", "mall", "building", "yes", "house", "landmark", ""
+    ) || a.contains("commercial") || a.contains("retail") || a.contains("shop")
 
     return when {
         t in setOf("city", "town", "village", "suburb", "quarter", "neighbourhood", "hamlet", "locality") ->
@@ -84,20 +93,61 @@ fun classifyGisLandmark(
                 strokeColor = NeonLime,
                 priority = 340
             )
-        combined.contains("factory") || combined.contains("industrial") || combined.contains("works") ||
-            combined.contains("mine") || combined.contains("quarry") || combined.contains("sodium_carbonate") ||
-            combined.contains("soda") || combined.contains("warehouse") || combined.contains("manufacture") ||
-            combined.contains("plant") || combined.contains("craft:") || combined.contains("silo") ||
-            combined.contains("storage_tank") || combined.contains("processing_hall") || combined.contains("weighbridge") ||
-            combined.contains("boiler") || combined.contains("kiln") || combined.contains("pump_house") ||
-            combined.contains("generator") ->
+        combined.contains("factory") || combined.contains("manufacture") || combined.contains("mine") ||
+            combined.contains("quarry") || combined.contains("sodium_carbonate") || combined.contains("soda") ||
+            combined.contains("processing_hall") || combined.contains("foundry") ||
+            (n.contains("factory") && t !in setOf("school", "hospital", "police", "church") &&
+                !n.contains("substation") && !n.contains("boiler") && !n.contains("pump") && !n.contains("generator")) ->
             GisLandmarkStyle(
                 kind = GisLandmarkKind.FACTORY_INDUSTRIAL,
                 badge = "F",
                 accentColor = Color(0xFFFFB300),
-                fillColor = Color(0xFFFF9800).copy(alpha = 0.68f),
+                fillColor = Color(0xFFFF9800).copy(alpha = 0.72f),
                 strokeColor = Color(0xFFFFE082),
+                priority = 295
+            )
+        combined.contains("fuel") || combined.contains("petrol") || combined.contains("gas_station") ||
+            combined.contains("filling_station") || combined.contains("service_station") || combined.contains("diesel") ||
+            (canInferFromCommercialName && (
+                n.contains("totalenergies") || n.contains("total ") || n.contains("shell") ||
+                    n.contains("rubis") || n.contains("kobil") || n.contains("kenol") ||
+                    n.contains("ola ") || n.contains("hass") || n.contains("national oil") ||
+                    n.contains("gulf energy") || n.contains("galana") || n.contains("petrol") ||
+                    n.contains("filling station") || n.contains("fuel station")
+                )) ->
+            GisLandmarkStyle(
+                kind = GisLandmarkKind.PETROL_STATION,
+                badge = "GS",
+                accentColor = Color(0xFFFF6D00),
+                fillColor = Color(0xFFE64A19).copy(alpha = 0.76f),
+                strokeColor = Color(0xFFFFAB91),
                 priority = 290
+            )
+        combined.contains("warehouse") || combined.contains("depot") || combined.contains("godown") ||
+            combined.contains("logistics") || combined.contains("distribution") ||
+            (canInferFromCommercialName && (
+                n.contains("warehouse") || n.contains("depot") || n.contains("godown") || n.contains("logistics")
+                )) ->
+            GisLandmarkStyle(
+                kind = GisLandmarkKind.WAREHOUSE_DEPOT,
+                badge = "WH",
+                accentColor = Color(0xFFFFCA28),
+                fillColor = Color(0xFFF57C00).copy(alpha = 0.72f),
+                strokeColor = Color(0xFFFFE57F),
+                priority = 282
+            )
+        combined.contains("industrial") || combined.contains("works") || combined.contains("plant") ||
+            combined.contains("craft:") || combined.contains("silo") || combined.contains("storage_tank") ||
+            combined.contains("weighbridge") || combined.contains("boiler") || combined.contains("kiln") ||
+            combined.contains("pump_house") || combined.contains("generator") || combined.contains("substation") ||
+            combined.contains("workshop") || combined.contains("mill") || combined.contains("water_works") ->
+            GisLandmarkStyle(
+                kind = GisLandmarkKind.INDUSTRIAL_FACILITY,
+                badge = "IN",
+                accentColor = Color(0xFFFF8F00),
+                fillColor = Color(0xFFEF6C00).copy(alpha = 0.72f),
+                strokeColor = Color(0xFFFFCC80),
+                priority = 288
             )
         combined.contains("police") || combined.contains("prison") || combined.contains("courthouse") ||
             combined.contains("fire_station") || combined.contains("military") || combined.contains("ranger_station") ||
@@ -110,6 +160,35 @@ fun classifyGisLandmark(
                 fillColor = Color(0xFF1E88E5).copy(alpha = 0.68f),
                 strokeColor = Color(0xFFBBDEFB),
                 priority = 285
+            )
+        combined.contains("supermarket") || combined.contains("hypermarket") || combined.contains("mall") ||
+            combined.contains("shopping_centre") || combined.contains("shopping_center") ||
+            combined.contains("shopping") || combined.contains("department_store") ||
+            combined.contains("commercial_block") ||
+            (canInferFromCommercialName && (
+                n.contains("supermarket") || n.contains("hypermarket") || n.contains("mall") ||
+                    n.contains("naivas") || n.contains("quickmart") || n.contains("cleanshelf") ||
+                    n.contains("carrefour") || n.contains("chandarana") || n.contains("tuskys") ||
+                    n.contains("eastmatt") || n.contains("magunas")
+                )) ->
+            GisLandmarkStyle(
+                kind = GisLandmarkKind.SUPERMARKET_MALL,
+                badge = "SM",
+                accentColor = Color(0xFF00E5FF),
+                fillColor = Color(0xFF00838F).copy(alpha = 0.74f),
+                strokeColor = Color(0xFF84FFFF),
+                priority = 278
+            )
+        combined.contains("marketplace") || combined.contains("market_stall") || combined.contains("market") ||
+            combined.contains("trading_centre") || combined.contains("bazaar") ||
+            (canInferFromCommercialName && (n.contains("market") || n.contains("soko"))) ->
+            GisLandmarkStyle(
+                kind = GisLandmarkKind.MARKET_CENTER,
+                badge = "MK",
+                accentColor = Color(0xFF1DE9B6),
+                fillColor = Color(0xFF00796B).copy(alpha = 0.74f),
+                strokeColor = Color(0xFFA7FFEB),
+                priority = 274
             )
         combined.contains("school") || combined.contains("college") || combined.contains("university") ||
             combined.contains("kindergarten") || combined.contains("education") || combined.contains("library") ||
@@ -157,20 +236,19 @@ fun classifyGisLandmark(
                 strokeColor = Color(0xFFE1BEE7),
                 priority = 200
             )
-        combined.contains("fuel") || combined.contains("bank") || combined.contains("mall") ||
-            combined.contains("supermarket") || combined.contains("marketplace") || combined.contains("commercial") ||
-            combined.contains("retail") || combined.contains("hotel") || combined.contains("guest_house") ||
-            combined.contains("restaurant") || combined.contains("office") || combined.contains("institutional") ||
-            combined.contains("townhall") || combined.contains("post_office") || combined.contains("community_centre") ||
-            combined.contains("bar") || combined.contains("cafe") || combined.contains("shop") ||
-            combined.contains("tourism") || combined.contains("public") || combined.contains("kiosk") ->
+        combined.contains("bank") || combined.contains("commercial") || combined.contains("retail") ||
+            combined.contains("hotel") || combined.contains("guest_house") || combined.contains("restaurant") ||
+            combined.contains("office") || combined.contains("institutional") || combined.contains("townhall") ||
+            combined.contains("post_office") || combined.contains("community_centre") || combined.contains("bar") ||
+            combined.contains("cafe") || combined.contains("shop") || combined.contains("tourism") ||
+            combined.contains("public") || combined.contains("kiosk") ->
             GisLandmarkStyle(
                 kind = GisLandmarkKind.COMMERCIAL_FUEL,
                 badge = "M",
                 accentColor = Color(0xFF26C6DA),
                 fillColor = Color(0xFF00ACC1).copy(alpha = 0.64f),
                 strokeColor = Color(0xFF80DEEA),
-                priority = 190
+                priority = 210
             )
         else ->
             GisLandmarkStyle(
@@ -325,6 +403,56 @@ fun DrawScope.drawScaleAdaptiveBuilding(
     }
 }
 
+data class FenceSubSegment2D(
+    val ax: Float,
+    val ay: Float,
+    val bx: Float,
+    val by: Float
+)
+
+fun splitFenceEdgeAroundGate(
+    ax: Float,
+    ay: Float,
+    bx: Float,
+    by: Float,
+    gateX: Float?,
+    gateY: Float?,
+    gateWidth: Float
+): List<FenceSubSegment2D> {
+    val dx = bx - ax
+    val dy = by - ay
+    val lenSq = dx * dx + dy * dy
+    val len = sqrt(lenSq)
+    if (len < 1e-4f) return emptyList()
+    if (gateX == null || gateY == null || !gateX.isFinite() || !gateY.isFinite() || gateWidth <= 0f) {
+        return listOf(FenceSubSegment2D(ax, ay, bx, by))
+    }
+
+    val u = ((gateX - ax) * dx + (gateY - ay) * dy) / lenSq
+    val uc = u.coerceIn(0f, 1f)
+    val perpDist = hypot(gateX - (ax + uc * dx), gateY - (ay + uc * dy))
+    val perpTol = max(0.08f, gateWidth * 0.45f)
+    if (perpDist > perpTol || u < -0.15f || u > 1.15f) {
+        return listOf(FenceSubSegment2D(ax, ay, bx, by))
+    }
+
+    val halfGapT = ((gateWidth * 0.5f) / len).coerceIn(0f, 0.46f)
+    val tStart = (u - halfGapT).coerceIn(0f, 1f)
+    val tEnd = (u + halfGapT).coerceIn(0f, 1f)
+    if (tEnd <= tStart + 1e-4f) {
+        return listOf(FenceSubSegment2D(ax, ay, bx, by))
+    }
+
+    val out = ArrayList<FenceSubSegment2D>(2)
+    if (tStart > 0.012f) {
+        out.add(FenceSubSegment2D(ax, ay, ax + dx * tStart, ay + dy * tStart))
+    }
+    if (tEnd < 0.988f) {
+        out.add(FenceSubSegment2D(ax + dx * tEnd, ay + dy * tEnd, bx, by))
+    }
+    return out
+}
+
 fun DrawScope.drawPerimeterFence2D(
     fenceScreenPoly: List<Offset>,
     fenceType: String,
@@ -346,25 +474,28 @@ fun DrawScope.drawPerimeterFence2D(
         "MASONRY_BLOCK_WALL", "LIVE_THORN_HEDGE" -> if (isSelected) 3.0f else 2.1f
         else -> if (isSelected) 2.6f else 1.5f
     }
-    val gateGapSq = (max(6f, gateWidthPx * 0.58f)).let { it * it }
     val nf = fenceScreenPoly.size
     for (i in 0 until nf) {
         val a = fenceScreenPoly[i]
         val b = fenceScreenPoly[(i + 1) % nf]
-        val mx = (a.x + b.x) * 0.5f
-        val my = (a.y + b.y) * 0.5f
-        if (gateScreenPos != null) {
-            val dxG = mx - gateScreenPos.x
-            val dyG = my - gateScreenPos.y
-            if (dxG * dxG + dyG * dyG < gateGapSq) continue
-        }
-        drawLine(
-            color = fenceColor,
-            start = a,
-            end = b,
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
+        val subSegs = splitFenceEdgeAroundGate(
+            ax = a.x,
+            ay = a.y,
+            bx = b.x,
+            by = b.y,
+            gateX = gateScreenPos?.x,
+            gateY = gateScreenPos?.y,
+            gateWidth = gateWidthPx
         )
+        for (seg in subSegs) {
+            drawLine(
+                color = fenceColor,
+                start = Offset(seg.ax, seg.ay),
+                end = Offset(seg.bx, seg.by),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+        }
         if (showPosts) {
             drawCircle(fenceColor, radius = 1.9f, center = a)
         }
@@ -426,8 +557,35 @@ fun DrawScope.drawLandmarkPinAndLabel(
 
     if (!showTextLabels) {
         if (drawPinAlways || style.kind != GisLandmarkKind.GENERIC) {
-            drawCircle(DarkBackground, radius = 5.4f, center = center)
-            drawCircle(style.accentColor, radius = 3.6f, center = center)
+            if (style.priority >= 270 && style.badge.isNotEmpty()) {
+                val badgeW = if (style.badge.length >= 2) 19f else 14f
+                val badgeH = 14f
+                val tl = Offset(center.x - badgeW * 0.5f, center.y - badgeH * 0.5f)
+                drawRoundRect(
+                    color = Color(0xFF0A101A),
+                    topLeft = tl,
+                    size = Size(badgeW, badgeH),
+                    cornerRadius = CornerRadius(3.5f, 3.5f)
+                )
+                drawRoundRect(
+                    color = style.accentColor,
+                    topLeft = tl,
+                    size = Size(badgeW, badgeH),
+                    cornerRadius = CornerRadius(3.5f, 3.5f),
+                    style = Stroke(width = 1.4f)
+                )
+                paints.shieldTextPaint.textSize = if (style.badge.length >= 2) 9.8f else 11.0f
+                paints.shieldTextPaint.color = android.graphics.Color.rgb(
+                    (style.accentColor.red * 255).roundToInt().coerceIn(0, 255),
+                    (style.accentColor.green * 255).roundToInt().coerceIn(0, 255),
+                    (style.accentColor.blue * 255).roundToInt().coerceIn(0, 255)
+                )
+                drawContext.canvas.nativeCanvas.drawText(style.badge, center.x, center.y + 3.4f, paints.shieldTextPaint)
+                paints.shieldTextPaint.textSize = 19f
+            } else {
+                drawCircle(DarkBackground, radius = 5.4f, center = center)
+                drawCircle(style.accentColor, radius = 3.6f, center = center)
+            }
         }
         return false
     }
@@ -444,7 +602,11 @@ fun DrawScope.drawLandmarkPinAndLabel(
     paints.labelTextPaint.textSize = textSizePx
     paints.labelHaloPaint.textSize = textSizePx
     val textW = paints.labelTextPaint.measureText(cleanLabel).coerceAtLeast(24f)
-    val badgeOffset = if (style.badge.isNotEmpty()) 13f else 9f
+    val badgeOffset = when {
+        style.badge.length >= 2 -> 16.5f
+        style.badge.isNotEmpty() -> 13f
+        else -> 9f
+    }
 
     val candidates = arrayOf(
         // Right of pin
@@ -478,25 +640,30 @@ fun DrawScope.drawLandmarkPinAndLabel(
 
     // Draw pin or categorized badge icon
     if (style.badge.isNotEmpty()) {
-        val sz = 16f
-        val half = sz * 0.5f
-        val badgeTL = Offset(center.x - half, center.y - half)
+        val badgeW = if (style.badge.length >= 2) 23f else 16f
+        val badgeH = 16f
+        val badgeTL = Offset(center.x - badgeW * 0.5f, center.y - badgeH * 0.5f)
         drawRoundRect(
             color = Color(0xFF0A101A),
             topLeft = badgeTL,
-            size = Size(sz, sz),
+            size = Size(badgeW, badgeH),
             cornerRadius = CornerRadius(4f, 4f)
         )
         drawRoundRect(
             color = style.accentColor,
             topLeft = badgeTL,
-            size = Size(sz, sz),
+            size = Size(badgeW, badgeH),
             cornerRadius = CornerRadius(4f, 4f),
             style = Stroke(width = 1.6f)
         )
-        paints.shieldTextPaint.textSize = 12.5f
+        paints.shieldTextPaint.textSize = if (style.badge.length >= 2) 10.8f else 12.5f
         paints.shieldTextPaint.color = when (style.kind) {
             GisLandmarkKind.FACTORY_INDUSTRIAL -> android.graphics.Color.parseColor("#FFB300")
+            GisLandmarkKind.INDUSTRIAL_FACILITY -> android.graphics.Color.parseColor("#FF8F00")
+            GisLandmarkKind.PETROL_STATION -> android.graphics.Color.parseColor("#FF6D00")
+            GisLandmarkKind.WAREHOUSE_DEPOT -> android.graphics.Color.parseColor("#FFCA28")
+            GisLandmarkKind.SUPERMARKET_MALL -> android.graphics.Color.parseColor("#00E5FF")
+            GisLandmarkKind.MARKET_CENTER -> android.graphics.Color.parseColor("#1DE9B6")
             GisLandmarkKind.POLICE -> android.graphics.Color.parseColor("#42A5F5")
             GisLandmarkKind.SCHOOL_EDUCATION -> android.graphics.Color.parseColor("#69F0AE")
             GisLandmarkKind.HOSPITAL_HEALTH -> android.graphics.Color.parseColor("#FF5252")
@@ -504,7 +671,7 @@ fun DrawScope.drawLandmarkPinAndLabel(
             GisLandmarkKind.TRANSPORT_AIR -> android.graphics.Color.parseColor("#29B6F6")
             else -> android.graphics.Color.parseColor("#26C6DA")
         }
-        drawContext.canvas.nativeCanvas.drawText(style.badge, center.x, center.y + 4.2f, paints.shieldTextPaint)
+        drawContext.canvas.nativeCanvas.drawText(style.badge, center.x, center.y + 4.0f, paints.shieldTextPaint)
         paints.shieldTextPaint.textSize = 19f
     } else {
         drawCircle(DarkBackground, radius = 5.4f, center = center)
@@ -516,6 +683,11 @@ fun DrawScope.drawLandmarkPinAndLabel(
     paints.labelTextPaint.color = when (style.kind) {
         GisLandmarkKind.PLACE_SETTLEMENT -> android.graphics.Color.parseColor("#C6FF00")
         GisLandmarkKind.FACTORY_INDUSTRIAL -> android.graphics.Color.parseColor("#FFD54F")
+        GisLandmarkKind.INDUSTRIAL_FACILITY -> android.graphics.Color.parseColor("#FFB74D")
+        GisLandmarkKind.PETROL_STATION -> android.graphics.Color.parseColor("#FF9E80")
+        GisLandmarkKind.WAREHOUSE_DEPOT -> android.graphics.Color.parseColor("#FFE57F")
+        GisLandmarkKind.SUPERMARKET_MALL -> android.graphics.Color.parseColor("#84FFFF")
+        GisLandmarkKind.MARKET_CENTER -> android.graphics.Color.parseColor("#A7FFEB")
         GisLandmarkKind.POLICE -> android.graphics.Color.parseColor("#90CAF9")
         GisLandmarkKind.SCHOOL_EDUCATION -> android.graphics.Color.parseColor("#B9F6CA")
         GisLandmarkKind.HOSPITAL_HEALTH -> android.graphics.Color.parseColor("#FF8A80")
@@ -991,5 +1163,84 @@ fun DrawScope.drawRoadInfraNodeSymbol(
             true
         }
         else -> false
+    }
+}
+
+fun DrawScope.drawWaterway2D(
+    pts: List<Offset>,
+    waterwayType: String,
+    widthM: Float,
+    isIntermittent: Boolean,
+    isTunnel: Boolean,
+    pxPerMeter: Float,
+    pathBuffer: Path
+) {
+    if (pts.size < 2) return
+    pathBuffer.reset()
+    pathBuffer.moveTo(pts[0].x, pts[0].y)
+    for (k in 1 until pts.size) {
+        pathBuffer.lineTo(pts[k].x, pts[k].y)
+    }
+
+    val isRiver = waterwayType == "river"
+    val isCanal = waterwayType in setOf("canal", "spillway")
+    val scaledW = max(
+        if (isRiver) 2.8f else 1.7f,
+        widthM * pxPerMeter * (if (isRiver) 0.70f else 0.58f)
+    ).coerceAtMost(if (isRiver) 32f else 16f)
+
+    val bankColor = when {
+        isTunnel -> Color(0xFF00838F).copy(alpha = 0.28f)
+        isRiver -> Color(0xFF01579B).copy(alpha = 0.50f)
+        else -> Color(0xFF0277BD).copy(alpha = 0.34f)
+    }
+    val waterColor = when {
+        isTunnel -> Color(0xFF26C6DA).copy(alpha = 0.55f)
+        isIntermittent -> Color(0xFF4DD0E1).copy(alpha = 0.72f)
+        isRiver -> Color(0xFF00E5FF).copy(alpha = 0.90f)
+        isCanal -> Color(0xFF00B8D4).copy(alpha = 0.85f)
+        else -> Color(0xFF29B6F6).copy(alpha = 0.82f)
+    }
+
+    if (!isIntermittent && !isTunnel) {
+        drawPath(
+            path = pathBuffer,
+            color = bankColor,
+            style = Stroke(width = scaledW * 1.65f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = pathBuffer,
+            color = waterColor,
+            style = Stroke(width = scaledW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        if (isRiver && scaledW >= 3.2f) {
+            drawPath(
+                path = pathBuffer,
+                color = Color(0xFFB2EBF2).copy(alpha = 0.72f),
+                style = Stroke(width = (scaledW * 0.28f).coerceAtLeast(1.1f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    } else {
+        val dash = if (isTunnel) floatArrayOf(6f, 6f) else floatArrayOf(10f, 6f)
+        drawPath(
+            path = pathBuffer,
+            color = bankColor,
+            style = Stroke(
+                width = scaledW * 1.45f,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+                pathEffect = PathEffect.dashPathEffect(dash, 0f)
+            )
+        )
+        drawPath(
+            path = pathBuffer,
+            color = waterColor,
+            style = Stroke(
+                width = scaledW,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+                pathEffect = PathEffect.dashPathEffect(dash, 0f)
+            )
+        )
     }
 }

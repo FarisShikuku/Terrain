@@ -1037,7 +1037,9 @@ def build_natural_compound_fence_and_gate(
 COMPOUND_KEYWORDS = (
     "factory", "soda", "works", "industrial", "school", "academy", "college",
     "university", "hospital", "clinic", "police", "campus", "seminary", "quarry",
-    "shopping", "marketplace", "water works", "safari", "kbc", "cathedral", "church",
+    "shopping", "marketplace", "supermarket", "mall", "market", "warehouse", "depot",
+    "godown", "logistics", "petrol", "fuel", "manufacturing", "plant", "mill",
+    "water works", "safari", "kbc", "cathedral", "church",
 )
 
 
@@ -1045,13 +1047,16 @@ def classify_compound_domain(name: str, btype: str, amenity: str) -> str:
     txt = f"{name} {btype} {amenity}".lower()
     if any(k in txt for k in ("police", "gsu", "military", "prison", "security")):
         return "police"
-    if any(k in txt for k in ("factory", "soda", "works", "industrial", "quarry", "water_works", "water works", "transmission", "radio")):
+    if any(k in txt for k in (
+        "factory", "soda", "works", "industrial", "quarry", "water_works", "water works",
+        "transmission", "radio", "warehouse", "depot", "godown", "logistics", "manufacturing", "plant", "mill"
+    )):
         return "factory"
     if any(k in txt for k in ("hospital", "clinic", "health", "dispensary", "medical")):
         return "hospital"
     if any(k in txt for k in ("university", "college", "school", "academy", "seminary", "polytechnic", "institute")):
         return "school"
-    if any(k in txt for k in ("shopping", "mall", "market", "retail", "commercial")):
+    if any(k in txt for k in ("shopping", "supermarket", "mall", "marketplace", "market", "retail", "commercial", "petrol", "fuel")):
         return "commercial"
     if any(k in txt for k in ("church", "cathedral", "mosque", "chapel", "place_of_worship")):
         return "religious"

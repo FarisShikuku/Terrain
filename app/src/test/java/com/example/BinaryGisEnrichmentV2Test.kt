@@ -2,6 +2,9 @@ package com.example
 
 import com.example.repository.C58CorridorRepository
 import com.example.repository.MagadiTownRepository
+import com.example.ui.components.GisLandmarkKind
+import com.example.ui.components.classifyGisLandmark
+import com.example.ui.components.splitFenceEdgeAroundGate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -174,6 +177,53 @@ class BinaryGisEnrichmentV2Test {
     }
 
     @Test
+    fun testPerimeterFenceLoopPreservesFlankingWallsAroundGate() {
+        val corners = listOf(0f to 0f, 40f to 0f, 40f to 30f, 0f to 30f)
+        val gateX = 20f
+        val gateY = 0f
+        val gateW = 4f
+        val emitted = ArrayList<com.example.ui.components.FenceSubSegment2D>()
+        for (i in corners.indices) {
+            val a = corners[i]
+            val b = corners[(i + 1) % corners.size]
+            emitted.addAll(splitFenceEdgeAroundGate(a.first, a.second, b.first, b.second, gateX, gateY, gateW))
+        }
+        // Front edge split into 2 segments + 3 full rear/side edges = 5 segments
+        assertEquals(5, emitted.size)
+        assertEquals(0f, emitted[0].ax, 0.01f)
+        assertEquals(18f, emitted[0].bx, 0.01f)
+        assertEquals(22f, emitted[1].ax, 0.01f)
+        assertEquals(40f, emitted[1].bx, 0.01f)
+    }
+
+    @Test
+    fun testCommercialAndIndustrialSymbologyClassification() {
+        val fuel = classifyGisLandmark("fuel", "", "TotalEnergies Kiserian")
+        assertEquals(GisLandmarkKind.PETROL_STATION, fuel.kind)
+        assertEquals("GS", fuel.badge)
+
+        val market = classifyGisLandmark("marketplace", "", "Kiserian Market")
+        assertEquals(GisLandmarkKind.MARKET_CENTER, market.kind)
+        assertEquals("MK", market.badge)
+
+        val supermarket = classifyGisLandmark("supermarket", "", "Quickmart Ongata Rongai")
+        assertEquals(GisLandmarkKind.SUPERMARKET_MALL, supermarket.kind)
+        assertEquals("SM", supermarket.badge)
+
+        val warehouse = classifyGisLandmark("warehouse", "", "Bulk Soda Warehouse")
+        assertEquals(GisLandmarkKind.WAREHOUSE_DEPOT, warehouse.kind)
+        assertEquals("WH", warehouse.badge)
+
+        val industrial = classifyGisLandmark("industrial", "plant", "Factory Substation")
+        assertEquals(GisLandmarkKind.INDUSTRIAL_FACILITY, industrial.kind)
+        assertEquals("IN", industrial.badge)
+
+        val factory = classifyGisLandmark("factory", "industrial:mine • sodium_carbonate", "Site A")
+        assertEquals(GisLandmarkKind.FACTORY_INDUSTRIAL, factory.kind)
+        assertEquals("F", factory.badge)
+    }
+
+    @Test
     fun testMagadiTownBinaryV2EnrichmentAndZeroRoadCollisions() {
         val binFile = resolveAssetFile("magadi_town_3x5km.bin")
         val bundle = MagadiTownRepository.parseBinaryBytes(binFile.readBytes())
@@ -199,6 +249,12 @@ class BinaryGisEnrichmentV2Test {
             bundle.buildings.any { it.parentCompoundId != 0L && it.parentCompoundName.isNotBlank() }
         )
 
+        val commercialKinds = (
+            bundle.buildings.map { classifyGisLandmark(it.buildingType, it.amenity, it.name).kind } +
+                bundle.pois.map { classifyGisLandmark(it.category, "", it.name).kind }
+            ).toSet()
+        assertTrue("Expected factories/industrial in Magadi: $commercialKinds", GisLandmarkKind.FACTORY_INDUSTRIAL in commercialKinds)
+
         val fenced = bundle.buildings.filter { it.hasFence }
         assertTrue("Expected fenced properties in Magadi Town", fenced.size >= 200)
         for (b in fenced) {
@@ -207,6 +263,13 @@ class BinaryGisEnrichmentV2Test {
             assertTrue("Every fenced building must have a gate (${b.osmId})", b.hasGate)
             assertTrue("Gate width must be > 0 for ${b.osmId}", b.gateWidthM > 0f)
             assertNotNull("Gate coordinate must be populated for ${b.osmId}", b.gateCoord)
+            // Verify every fence loop emits flanking segments around gate (never missing an entire wall)
+            val totalWallSegs = b.fencePolygon.indices.sumOf { i ->
+                val p0 = b.fencePolygon[i]
+                val p1 = b.fencePolygon[(i + 1) % b.fencePolygon.size]
+                splitFenceEdgeAroundGate(p0.xM, p0.yM, p1.xM, p1.yM, b.gateCoord?.xM, b.gateCoord?.yM, b.gateWidthM).size
+            }
+            assertTrue("Fence ${b.osmId} should keep closed loop segments", totalWallSegs >= b.fencePolygon.size)
         }
 
         val sharedCoMembers = bundle.buildings.filter { it.parentCompoundName.startsWith("Shared Compound #") }
@@ -254,6 +317,17 @@ class BinaryGisEnrichmentV2Test {
         assertTrue("Expected >= 4 window types in C58: $distinctWindows", distinctWindows.size >= 4)
         assertTrue("Expected multi-storey structures in C58", bundle.houses.any { it.levels >= 3 })
 
+        val commercialKinds = (
+            bundle.houses.map { classifyGisLandmark(it.buildingType, it.amenity, it.name).kind } +
+                bundle.pois.map { classifyGisLandmark(it.category, "", it.name).kind }
+            ).toSet()
+        assertTrue("Expected petrol stations in C58: $commercialKinds", GisLandmarkKind.PETROL_STATION in commercialKinds)
+        assertTrue("Expected supermarkets/malls in C58: $commercialKinds", GisLandmarkKind.SUPERMARKET_MALL in commercialKinds)
+        assertTrue("Expected warehouses in C58: $commercialKinds", GisLandmarkKind.WAREHOUSE_DEPOT in commercialKinds)
+        assertTrue("Expected markets in C58: $commercialKinds", GisLandmarkKind.MARKET_CENTER in commercialKinds)
+        assertTrue("Expected industrial facilities in C58: $commercialKinds", GisLandmarkKind.INDUSTRIAL_FACILITY in commercialKinds)
+        assertTrue("Expected factories in C58: $commercialKinds", GisLandmarkKind.FACTORY_INDUSTRIAL in commercialKinds)
+
         val compoundChildren = bundle.houses.filter { it.parentCompoundId != 0L && it.parentCompoundName.isNotBlank() }
         assertTrue("Expected >= 1,500 compound-contained & shared-compound structures in C58", compoundChildren.size >= 1_500)
 
@@ -275,6 +349,17 @@ class BinaryGisEnrichmentV2Test {
             assertTrue("Every fenced structure must have a gate (${h.osmId})", h.hasGate)
             assertTrue("Gate width must be > 0 for ${h.osmId}", h.gateWidthM > 0f)
             assertNotNull("Gate coordinate must be populated for ${h.osmId}", h.gateCoord)
+            val totalWallSegs = h.fencePolygon.indices.sumOf { i ->
+                val p0 = h.fencePolygon[i]
+                val p1 = h.fencePolygon[(i + 1) % h.fencePolygon.size]
+                splitFenceEdgeAroundGate(
+                    p0.utmEast.toFloat(), p0.utmNorth.toFloat(),
+                    p1.utmEast.toFloat(), p1.utmNorth.toFloat(),
+                    h.gateCoord?.utmEast?.toFloat(), h.gateCoord?.utmNorth?.toFloat(),
+                    h.gateWidthM
+                ).size
+            }
+            assertTrue("C58 fence ${h.osmId} should keep closed loop segments", totalWallSegs >= h.fencePolygon.size)
         }
 
         val (cellSizeM, grid) = buildRoadGrid(

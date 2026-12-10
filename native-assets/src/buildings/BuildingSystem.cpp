@@ -712,30 +712,59 @@ void BuildingSystem::GenerateBuildingAndPerimeterMesh(
         }
     }
 
-    // 3. Road-Safe Perimeter Fence Geometry (leaving gate opening clear)
+    // 3. Road-Safe Perimeter Fence Geometry (complete closed loop split cleanly at gate opening)
     if (record.hasFence && record.fencePolygon.size() >= 3) {
         float fh = std::max(1.1f, record.fenceHeightM);
         RGB fCol = fenceColor(record.fenceType);
         float gx = record.gateCoord.x - cx;
         float gz = -(record.gateCoord.y - cz);
-        float gateHalfClearSq = std::pow(std::max(1.0f, record.gateWidthM * 0.5f), 2.0f);
+        float gw = std::max(1.2f, record.gateWidthM);
+        float perpTol = std::max(0.45f, gw * 0.45f);
+
+        auto emitFenceSeg = [&](float x0, float z0, float x1, float z1) {
+            float segLen = std::hypot(x1 - x0, z1 - z0);
+            if (segLen < 0.25f) return;
+            float mx = 0.5f * (x0 + x1);
+            float mz = 0.5f * (z0 + z1);
+            float yaw = std::atan2(z1 - z0, x1 - x0);
+            pushBox(outVerts, outIndices, mx, 0.0f, mz, segLen * 0.5f, fh, 0.11f, yaw, fCol);
+        };
 
         const int nf = static_cast<int>(record.fencePolygon.size());
         for (int i = 0; i < nf; ++i) {
             Pt2D fa{record.fencePolygon[i].x - cx, -(record.fencePolygon[i].y - cz)};
             Pt2D fb{record.fencePolygon[(i + 1) % nf].x - cx, -(record.fencePolygon[(i + 1) % nf].y - cz)};
-            float mx = 0.5f * (fa.x + fb.x);
-            float mz = 0.5f * (fa.y + fb.y);
-            // Skip drawing solid wall directly across the gate leaf opening
-            if (record.hasGate && ((mx - gx) * (mx - gx) + (mz - gz) * (mz - gz)) < gateHalfClearSq) {
-                continue;
-            }
-            float segLen = std::hypot(fb.x - fa.x, fb.y - fa.y);
-            if (segLen < 0.25f) continue;
-            float yaw = std::atan2(fb.y - fa.y, fb.x - fa.x);
-            pushBox(outVerts, outIndices, mx, 0.0f, mz, segLen * 0.5f, fh, 0.11f, yaw, fCol);
-            // Vertical fence post
+            // Always emit corner fence post
             pushBox(outVerts, outIndices, fa.x, 0.0f, fa.y, 0.14f, fh + 0.12f, 0.14f, 0.0f, {0.34f, 0.36f, 0.40f});
+
+            float dx = fb.x - fa.x;
+            float dz = fb.y - fa.y;
+            float lenSq = dx * dx + dz * dz;
+            float segLen = std::sqrt(lenSq);
+            if (segLen < 0.25f) continue;
+
+            if (record.hasGate) {
+                float u = ((gx - fa.x) * dx + (gz - fa.y) * dz) / lenSq;
+                float uc = std::max(0.0f, std::min(1.0f, u));
+                float px = fa.x + uc * dx;
+                float pz = fa.y + uc * dz;
+                float perpDist = std::hypot(gx - px, gz - pz);
+                if (perpDist <= perpTol && u >= -0.15f && u <= 1.15f) {
+                    float halfGapT = std::max(0.0f, std::min(0.46f, (0.5f * gw) / segLen));
+                    float tStart = std::max(0.0f, std::min(1.0f, u - halfGapT));
+                    float tEnd = std::max(0.0f, std::min(1.0f, u + halfGapT));
+                    if (tEnd > tStart + 0.001f) {
+                        if (tStart > 0.012f) {
+                            emitFenceSeg(fa.x, fa.y, fa.x + dx * tStart, fa.y + dz * tStart);
+                        }
+                        if (tEnd < 0.988f) {
+                            emitFenceSeg(fa.x + dx * tEnd, fa.y + dz * tEnd, fb.x, fb.y);
+                        }
+                        continue;
+                    }
+                }
+            }
+            emitFenceSeg(fa.x, fa.y, fb.x, fb.y);
         }
     }
 

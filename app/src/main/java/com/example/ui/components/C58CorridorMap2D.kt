@@ -131,11 +131,12 @@ fun C58CorridorMap2D(
         )
     }
 
-    // Precompute AABBs once per loaded binary pack for zero-allocation 60 FPS culling
+    // Precompute AABBs once per loaded binary pack for zero-allocation 60 FPS culling (including perimeter fences)
     val houseBounds = remember(orderedHouses) {
         DoubleArray(orderedHouses.size * 4).also { arr ->
             for (i in orderedHouses.indices) {
-                val poly = orderedHouses[i].house.polygon
+                val house = orderedHouses[i].house
+                val poly = house.polygon
                 var minHe = Double.MAX_VALUE
                 var maxHe = -Double.MAX_VALUE
                 var minHn = Double.MAX_VALUE
@@ -145,6 +146,14 @@ fun C58CorridorMap2D(
                     if (pt.utmEast > maxHe) maxHe = pt.utmEast
                     if (pt.utmNorth < minHn) minHn = pt.utmNorth
                     if (pt.utmNorth > maxHn) maxHn = pt.utmNorth
+                }
+                if (house.hasFence && house.fencePolygon.isNotEmpty()) {
+                    for (fpt in house.fencePolygon) {
+                        if (fpt.utmEast < minHe) minHe = fpt.utmEast
+                        if (fpt.utmEast > maxHe) maxHe = fpt.utmEast
+                        if (fpt.utmNorth < minHn) minHn = fpt.utmNorth
+                        if (fpt.utmNorth > maxHn) maxHn = fpt.utmNorth
+                    }
                 }
                 val b = i * 4
                 arr[b] = minHe
@@ -235,9 +244,10 @@ fun C58CorridorMap2D(
         }
 
         landmarks.sortWith(
-            compareByDescending<C58LandmarkCandidate> { it.style.priority }
+            compareByDescending<C58LandmarkCandidate> { it.style.kind == GisLandmarkKind.PLACE_SETTLEMENT }
+                .thenByDescending { it.label.isNotBlank() && !it.label.contains('#') && !it.label.startsWith("Unnamed ") }
+                .thenByDescending { it.style.priority }
                 .thenByDescending { it.isFromPoi }
-                .thenByDescending { it.label.isNotBlank() && !it.label.contains('#') }
         )
         landmarks to infra
     }
@@ -434,6 +444,36 @@ fun C58CorridorMap2D(
                 }
             }
 
+            // 2b. Extracted OSM Rivers, Streams & Seasonal Waterways (.bin v3)
+            if (showWater && bundle.waterways.isNotEmpty()) {
+                val wwPath = Path()
+                for (ww in bundle.waterways) {
+                    if (ww.nodes.size < 2) continue
+                    val minWe = ww.nodes.minOf { it.utmEast }
+                    val maxWe = ww.nodes.maxOf { it.utmEast }
+                    val minWn = ww.nodes.minOf { it.utmNorth }
+                    val maxWn = ww.nodes.maxOf { it.utmNorth }
+                    if (maxWe < minE || minWe > maxE || maxWn < minN || minWn > maxN) continue
+
+                    val screenPts = ArrayList<Offset>(ww.nodes.size)
+                    for (pt in ww.nodes) {
+                        screenPts.add(Offset(toScreenX(pt.utmEast), toScreenY(pt.utmNorth)))
+                    }
+                    drawWaterway2D(
+                        pts = screenPts,
+                        waterwayType = ww.waterwayType,
+                        widthM = ww.widthM,
+                        isIntermittent = ww.isIntermittent,
+                        isTunnel = ww.isTunnel,
+                        pxPerMeter = pxPerMeter,
+                        pathBuffer = wwPath
+                    )
+                    if (!hideAllText && ww.name.isNotBlank() && !ww.name.startsWith("Unnamed") && !ww.name.contains('#')) {
+                        waterLabelTargets.add(Triple(ww.name, ww.midCoord.utmEast, ww.midCoord.utmNorth))
+                    }
+                }
+            }
+
             // 3. Topographic Contour Isolines (strictly clipped to insideCorridor == 1)
             if ((showContours || showWater) && raster != null && raster.cols >= 2 && raster.rows >= 2) {
                 if (showContours) {
@@ -611,7 +651,7 @@ fun C58CorridorMap2D(
                         levels = h.levels
                     )
 
-                    if (viewWidthM <= 650f && h.hasFence && h.fencePolygon.size >= 3) {
+                    if (viewWidthM <= 700f && h.hasFence && h.fencePolygon.size >= 3) {
                         val fPoly = ArrayList<Offset>(h.fencePolygon.size)
                         for (fpt in h.fencePolygon) {
                             fPoly.add(Offset(toScreenX(fpt.utmEast), toScreenY(fpt.utmNorth)))
@@ -766,7 +806,7 @@ fun C58CorridorMap2D(
             }
 
             if ((showPois || showHouses) && landmarkCandidates.isNotEmpty()) {
-                val maxLabels = if (viewWidthM > 4000f) 55 else 90
+                val maxLabels = if (viewWidthM > 4000f) 65 else 110
                 var drawnLabels = 0
                 val textSz = if (viewWidthM <= 500f) 21f else 19.5f
                 for (cand in landmarkCandidates) {
@@ -776,9 +816,10 @@ fun C58CorridorMap2D(
                     val py = toScreenY(cand.utmN)
                     if (px < 8f || px > cw - 8f || py < 14f || py > ch - 8f) continue
 
+                    val isNamedReal = cand.label.isNotBlank() && !cand.label.contains('#') && !cand.label.startsWith("Unnamed ")
                     val isMajorLandmark = cand.style.kind != GisLandmarkKind.GENERIC
                     val canTryLabel = !hideAllText && drawnLabels < maxLabels &&
-                        (isMajorLandmark || cand.isFromPoi || viewWidthM <= 450f)
+                        ((isNamedReal && (isMajorLandmark || cand.isFromPoi)) || viewWidthM <= 500f)
 
                     if (canTryLabel) {
                         val placed = drawLandmarkPinAndLabel(
