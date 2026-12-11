@@ -98,6 +98,11 @@ fun MagadiTownMap2D(
     val currentOnZoom by rememberUpdatedState(onZoom)
     val currentOnTapInspect by rememberUpdatedState(onTapInspect)
 
+    val domainW = bundle?.bounds?.widthM?.toFloat()?.coerceAtLeast(100f) ?: 3000f
+    val domainH = bundle?.bounds?.heightM?.toFloat()?.coerceAtLeast(100f) ?: 5000f
+    val isCoastal = lakeLevelAslM < 100f
+    val majorHighwayTypes = remember { setOf("motorway", "trunk", "primary", "secondary", "tertiary") }
+
     data class MagadiBuildingRenderItem(
         val bldg: ExtractedBuilding,
         val style: GisLandmarkStyle,
@@ -332,7 +337,7 @@ fun MagadiTownMap2D(
                             bathymetricWaterColor(waterDepth, hillshade)
                         } else {
                             val t = ((elev - raster.minElevM) / eSpan).coerceIn(0f, 1f)
-                            hypsometricColor(elev, lakeLevelAslM, t, hillshade)
+                            hypsometricColor(elev, lakeLevelAslM, t, hillshade, isCoastal)
                         }
                         drawRect(
                             color = color,
@@ -441,10 +446,10 @@ fun MagadiTownMap2D(
                 }
             }
 
-            // 3. Domain Frame (Magadi Town 3000m x 5000m = 15 km2)
+            // 3. Domain Frame (dynamic block/domain extent in meters)
             val domL = toScreenX(0f)
-            val domR = toScreenX(3000f)
-            val domT = toScreenY(5000f)
+            val domR = toScreenX(domainW)
+            val domT = toScreenY(domainH)
             val domB = toScreenY(0f)
             drawRect(
                 color = CyberCyan.copy(alpha = 0.70f),
@@ -464,9 +469,9 @@ fun MagadiTownMap2D(
                 }
 
                 val startGX = floor(max(0f, minX) / gridStepM) * gridStepM
-                val endGX = ceil(min(3000f, maxX) / gridStepM) * gridStepM
+                val endGX = ceil(min(domainW, maxX) / gridStepM) * gridStepM
                 val startGY = floor(max(0f, minY) / gridStepM) * gridStepM
-                val endGY = ceil(min(5000f, maxY) / gridStepM) * gridStepM
+                val endGY = ceil(min(domainH, maxY) / gridStepM) * gridStepM
 
                 var gx = startGX
                 var lastXLabelPx = -999f
@@ -540,6 +545,10 @@ fun MagadiTownMap2D(
                     if (maxBx < minX || minBx > maxX || maxBy < minY || minBy > maxY) continue
 
                     val isSel = selectedBuilding?.osmId == b.osmId
+                    if (!isSel) {
+                        if (viewWidthM > 5000f && item.style.kind == GisLandmarkKind.GENERIC && b.footprintAreaM2 < 400f) continue
+                        if (viewWidthM > 1800f && item.style.kind == GisLandmarkKind.GENERIC && b.footprintAreaM2 < 90f) continue
+                    }
                     val screenPoly = ArrayList<Offset>(b.polygon.size)
                     for (pt in b.polygon) {
                         screenPoly.add(Offset(toScreenX(pt.xM), toScreenY(pt.yM)))
@@ -607,13 +616,18 @@ fun MagadiTownMap2D(
                 val rPath = Path()
                 for (road in bundle.roads) {
                     if (road.nodes.size < 2) continue
+                    val isSel = selectedRoad?.osmId == road.osmId
+                    if (!isSel && viewWidthM > 6500f &&
+                        road.highwayType !in majorHighwayTypes && !road.isBridge && road.lengthM < 180f
+                    ) {
+                        continue
+                    }
                     val minRx = road.nodes.minOf { it.xM }
                     val maxRx = road.nodes.maxOf { it.xM }
                     val minRy = road.nodes.minOf { it.yM }
                     val maxRy = road.nodes.maxOf { it.yM }
                     if (maxRx < minX || minRx > maxX || maxRy < minY || minRy > maxY) continue
 
-                    val isSel = selectedRoad?.osmId == road.osmId
                     val strokePx = max(1.8f, road.widthM * pxPerMeter * 0.72f).coerceAtMost(46f)
                     val screenPts = ArrayList<Offset>(road.nodes.size)
                     for (node in road.nodes) {
@@ -817,7 +831,9 @@ fun MagadiTownMap2D(
             viewWidthM <= 65f -> 10f
             viewWidthM <= 250f -> 50f
             viewWidthM <= 800f -> 100f
-            else -> 500f
+            viewWidthM <= 2500f -> 500f
+            viewWidthM <= 8000f -> 2000f
+            else -> 5000f
         }
         val barPx = (barMeters * pxPerM).coerceIn(30f, 180f)
 
@@ -877,10 +893,18 @@ fun MagadiTownMap2D(
                 ) {
                     Box(modifier = Modifier.size(9.dp, 7.dp).background(Color(0xFF053D8F)))
                     Box(modifier = Modifier.size(9.dp, 7.dp).background(Color(0xFF00B4D8)))
-                    Box(modifier = Modifier.size(9.dp, 7.dp).background(Color(0xFFE5EAE6)))
-                    Box(modifier = Modifier.size(9.dp, 7.dp).background(Color(0xFF9E6B47)))
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp, 7.dp)
+                            .background(if (isCoastal) Color(0xFFD8CAA8) else Color(0xFFE5EAE6))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp, 7.dp)
+                            .background(if (isCoastal) Color(0xFF3E7848) else Color(0xFF9E6B47))
+                    )
                     Text(
-                        text = "LAKE ${"%.1f".format(lakeLevelAslM)}m • $demSourceLabel",
+                        text = "${if (isCoastal) "SEA" else "LAKE"} ${"%.1f".format(lakeLevelAslM)}m • $demSourceLabel",
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
@@ -926,7 +950,7 @@ fun MagadiTownMap2D(
                         .size(48.dp)
                         .testTag("magadi_map_reset_btn")
                 ) {
-                    Icon(Icons.Default.FilterCenterFocus, contentDescription = "Fit Full 3x5 km Town", tint = TextPrimary)
+                    Icon(Icons.Default.FilterCenterFocus, contentDescription = "Fit Full Domain", tint = TextPrimary)
                 }
                 if (onToggleHideAllText != null) {
                     HorizontalDivider(
@@ -960,13 +984,28 @@ private fun bathymetricWaterColor(depthM: Float, hillshade: Float): Color {
     return Color(r, g, b)
 }
 
-private fun hypsometricColor(elevM: Float, lakeLevelAslM: Float, norm: Float, hillshade: Float): Color {
-    val (r, g, b) = when {
-        elevM <= lakeLevelAslM + 1.5f -> Triple(0.88f, 0.91f, 0.89f) // Shoreline Trona soda crust
-        elevM <= lakeLevelAslM + 8.0f -> Triple(0.66f, 0.62f, 0.42f) // Alkali basin terrace
-        norm < 0.45f -> Triple(0.44f, 0.49f, 0.28f)                  // Lower Savannah Rift floor
-        norm < 0.75f -> Triple(0.62f, 0.43f, 0.28f)                  // Volcanic ash & town bench
-        else -> Triple(0.48f, 0.43f, 0.42f)                          // Rift basalt scarp ridge
+private fun hypsometricColor(
+    elevM: Float,
+    lakeLevelAslM: Float,
+    norm: Float,
+    hillshade: Float,
+    isCoastal: Boolean = false
+): Color {
+    val (r, g, b) = if (isCoastal) {
+        when {
+            elevM <= lakeLevelAslM + 2.5f -> Triple(0.84f, 0.79f, 0.64f) // Coral sand shoreline & tidal flat
+            norm < 0.35f -> Triple(0.28f, 0.48f, 0.28f)                  // Coastal palm & urban lowland
+            norm < 0.72f -> Triple(0.38f, 0.56f, 0.34f)                  // Raised coral terrace & island
+            else -> Triple(0.56f, 0.48f, 0.34f)                          // Coastal limestone ridge
+        }
+    } else {
+        when {
+            elevM <= lakeLevelAslM + 1.5f -> Triple(0.88f, 0.91f, 0.89f) // Shoreline Trona soda crust
+            elevM <= lakeLevelAslM + 8.0f -> Triple(0.66f, 0.62f, 0.42f) // Alkali basin terrace
+            norm < 0.45f -> Triple(0.44f, 0.49f, 0.28f)                  // Lower Savannah Rift floor
+            norm < 0.75f -> Triple(0.62f, 0.43f, 0.28f)                  // Volcanic ash & town bench
+            else -> Triple(0.48f, 0.43f, 0.42f)                          // Rift basalt scarp ridge
+        }
     }
     return Color(
         red = (r * hillshade).coerceIn(0f, 1f),

@@ -19,10 +19,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.MainAppView
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.viewmodel.AssetStudioViewModel
+import com.example.viewmodel.LangataRoadViewModel
+import com.example.viewmodel.MombasaBlocksViewModel
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,6 +46,8 @@ fun AssetStudioScreen(
 
     val isMapCapableView = mainAppView == MainAppView.MAGADI_TOWN_3X5 ||
         mainAppView == MainAppView.C58_CORRIDOR_3KM ||
+        mainAppView == MainAppView.LANGATA_CORRIDOR_3KM ||
+        mainAppView == MainAppView.MOMBASA_BLOCKS ||
         mainAppView == MainAppView.KENYA_GRID_VIEW ||
         mainAppView == MainAppView.TERRAIN_VIEW
     val effectiveFullScreen = isFullScreenMap && isMapCapableView
@@ -123,6 +128,8 @@ fun AssetStudioScreen(
                                         color = when (mainAppView) {
                                             MainAppView.MAGADI_TOWN_3X5 -> NeonLime
                                             MainAppView.C58_CORRIDOR_3KM -> CyberCyan
+                                            MainAppView.LANGATA_CORRIDOR_3KM -> NeonLime
+                                            MainAppView.MOMBASA_BLOCKS -> CyberCyan
                                             MainAppView.KENYA_GRID_VIEW -> CyberCyan
                                             MainAppView.TERRAIN_VIEW -> CyberCyan
                                             MainAppView.ROAD_VIEW -> NeonLime
@@ -194,6 +201,22 @@ fun AssetStudioScreen(
                     }
                     MainAppView.C58_CORRIDOR_3KM -> {
                         C58CorridorScreen(
+                            modifier = Modifier.fillMaxSize(),
+                            isFullScreenMap = effectiveFullScreen,
+                            onToggleFullScreenMap = { isFullScreenMap = it }
+                        )
+                    }
+                    MainAppView.LANGATA_CORRIDOR_3KM -> {
+                        C58CorridorScreen(
+                            c58ViewModel = viewModel<LangataRoadViewModel>(),
+                            modifier = Modifier.fillMaxSize(),
+                            isFullScreenMap = effectiveFullScreen,
+                            onToggleFullScreenMap = { isFullScreenMap = it }
+                        )
+                    }
+                    MainAppView.MOMBASA_BLOCKS -> {
+                        MagadiTownScreen(
+                            magadiViewModel = viewModel<MombasaBlocksViewModel>(),
                             modifier = Modifier.fillMaxSize(),
                             isFullScreenMap = effectiveFullScreen,
                             onToggleFullScreenMap = { isFullScreenMap = it }

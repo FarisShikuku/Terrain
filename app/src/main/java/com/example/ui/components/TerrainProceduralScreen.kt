@@ -28,9 +28,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.engine.NativeEngineBridge
 import com.example.model.*
 import com.example.ui.theme.*
+import com.example.viewmodel.LangataRoadViewModel
+import com.example.viewmodel.MombasaBlocksViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.*
@@ -239,6 +242,54 @@ fun TerrainProceduralScreen(
                     }
                 }
 
+                val isLangataMapActive = activeTerrainMap == "LANGATA_CORRIDOR_3KM"
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isLangataMapActive) NeonLime.copy(alpha = 0.24f) else DarkSurface,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (isLangataMapActive) NeonLime else GlowingCyanBorder
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable { activeTerrainMap = "LANGATA_CORRIDOR_3KM" }
+                        .testTag("terrain_switch_langata_corridor_3km")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "LANG'ATA ±1.5KM MAP",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (isLangataMapActive) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (isLangataMapActive) NeonLime else CyberCyan
+                        )
+                    }
+                }
+
+                val isMombasaBlocksActive = activeTerrainMap == "MOMBASA_BLOCKS"
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isMombasaBlocksActive) CyberCyan.copy(alpha = 0.24f) else DarkSurface,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (isMombasaBlocksActive) CyberCyan else GlowingCyanBorder
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable { activeTerrainMap = "MOMBASA_BLOCKS" }
+                        .testTag("terrain_switch_mombasa_blocks")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "MOMBASA COUNTY (1M)",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (isMombasaBlocksActive) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (isMombasaBlocksActive) NeonLime else CyberCyan
+                        )
+                    }
+                }
+
                 val isCorridorActive = activeTerrainMap == "MAGADI_50KM"
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -299,6 +350,24 @@ fun TerrainProceduralScreen(
             )
         } else if (activeTerrainMap == "C58_CORRIDOR_3KM") {
             C58CorridorScreen(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                isFullScreenMap = isFullScreenMap,
+                onToggleFullScreenMap = onToggleFullScreenMap
+            )
+        } else if (activeTerrainMap == "LANGATA_CORRIDOR_3KM") {
+            C58CorridorScreen(
+                c58ViewModel = viewModel<LangataRoadViewModel>(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                isFullScreenMap = isFullScreenMap,
+                onToggleFullScreenMap = onToggleFullScreenMap
+            )
+        } else if (activeTerrainMap == "MOMBASA_BLOCKS") {
+            MagadiTownScreen(
+                magadiViewModel = viewModel<MombasaBlocksViewModel>(),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),

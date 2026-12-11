@@ -62,16 +62,17 @@ struct MagadiTownWaterPolygon2D {
 
 class MagadiTownEngine {
 public:
-    static MagadiTownEngine& getInstance();
+    static MagadiTownEngine& getInstance(int engineId = 0);
 
     static constexpr double DOMAIN_WIDTH_M = 3000.0;
     static constexpr double DOMAIN_HEIGHT_M = 5000.0;
     static constexpr double CENTER_LAT = -1.9012;
     static constexpr double CENTER_LON = 36.2870;
 
+    void configureDomainBounds(double centerLat, double centerLon, double widthM, double heightM);
     MagadiTownGeoBounds getGeoBounds() const;
 
-    // Coordinate Transforms (WGS84 <-> Local 3000x5000m 1m Grid <-> UTM Zone 37S)
+    // Coordinate Transforms (WGS84 <-> Local 1m Grid <-> UTM Zone 37S)
     void latLonToLocalMetric(double lat, double lon, float& outXM, float& outYM) const;
     void localMetricToLatLon(float xM, float yM, double& outLat, double& outLon) const;
     void latLonToUtm37S(double lat, double lon, double& outEasting, double& outNorthing) const;
@@ -114,7 +115,7 @@ public:
                                               float verticalExaggeration = 1.6f) const;
 
 private:
-    MagadiTownEngine();
+    explicit MagadiTownEngine(int engineId = 0);
 
     float pseudoNoise2D(float x, float y) const;
     float fbmNoise(float x, float y, int octaves, float lacunarity, float gain) const;
@@ -126,6 +127,9 @@ private:
     float sampleLandElevationRaw(float xM, float yM) const;
     float sampleElevationAt1mUnlocked(float xM, float yM, float contourInterval = 0.0f, float stepTerracing = 0.0f) const;
 
+    void rebuildSpatialIndex();
+
+    int m_engineId = 0;
     mutable std::shared_mutex m_mutex;
     MagadiTownGeoBounds m_bounds;
     bool m_hasLiveDem = false;
@@ -138,6 +142,10 @@ private:
 
     std::vector<MagadiTownRoadSegment2D> m_roadSegments;
     std::vector<MagadiTownBuildingRect2D> m_buildingRects;
+
+    static constexpr int SPATIAL_GRID_N = 64;
+    std::vector<std::vector<int>> m_roadBuckets;
+    std::vector<std::vector<int>> m_bldgBuckets;
 };
 
 } // namespace custom_vulkan

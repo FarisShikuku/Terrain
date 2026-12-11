@@ -103,8 +103,10 @@ fun C58CorridorScreen(
     }
 
     val bundle = c58ViewModel.activeBundle()
+    val isHighland = c58ViewModel.dataset.isHighland || bundle.metadata.elevMinM >= 750f
     val demResM = bundle.metadata.demResolutionM
     val demSourceLabel = when {
+        demResM <= 12f -> "Terrarium ~9.5m DEM"
         demResM <= 24f -> "Terrarium ~19m DEM"
         demResM <= 40f -> "SRTM 30m DEM"
         else -> "DEM ${demResM.roundToInt()}m"
@@ -201,6 +203,7 @@ fun C58CorridorScreen(
                 AnimatedVisibility(visible = !effectiveFullScreen) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         C58MapToolbar(
+                            bundleLengthKm = bundle.summary.totalLengthKm,
                             viewWidthM = viewWidthM,
                             show1mGrid = show1mGrid,
                             showElevationRaster = showElevationRaster,
@@ -212,7 +215,7 @@ fun C58CorridorScreen(
                             showHouses = showHouses,
                             showPois = showPois,
                             showEnvSliders = showEnvSliders,
-                            onZoomPreset = { c58ViewModel.setZoomPreset(it) },
+                            onZoomPreset = { w, fitFull -> c58ViewModel.setZoomPreset(w, fitFull) },
                             onToggleGrid = { c58ViewModel.show1mGrid.value = !show1mGrid },
                             onToggleRaster = { c58ViewModel.showElevationRaster.value = !showElevationRaster },
                             onToggleWater = { c58ViewModel.showWater.value = !showWater },
@@ -227,6 +230,7 @@ fun C58CorridorScreen(
 
                         AnimatedVisibility(visible = showEnvSliders) {
                             C58LakeAndDepthBar(
+                                isHighland = isHighland,
                                 lakeLevelAslM = lakeLevelAslM,
                                 verticalExaggeration = verticalExaggeration,
                                 onLakeLevelChange = { c58ViewModel.setLakeLevel(it) },
@@ -265,6 +269,7 @@ fun C58CorridorScreen(
                         showPois = showPois,
                         lakeLevelAslM = lakeLevelAslM,
                         demSourceLabel = demSourceLabel,
+                        routeCode = c58ViewModel.dataset.routeCode,
                         hideAllText = effectiveFullScreen,
                         onToggleHideAllText = { setFullScreen(!fullScreen) },
                         onPan = { dx, dy, w -> c58ViewModel.pan2D(dx, dy, w) },
@@ -316,6 +321,7 @@ fun C58CorridorScreen(
                         showPois = showPois,
                         lakeLevelAslM = lakeLevelAslM,
                         demSourceLabel = demSourceLabel,
+                        routeCode = c58ViewModel.dataset.routeCode,
                         hideAllText = effectiveFullScreen,
                         onToggleHideAllText = { setFullScreen(!fullScreen) },
                         onPan = { dx, dy, w -> c58ViewModel.pan2D(dx, dy, w) },
@@ -343,6 +349,7 @@ fun C58CorridorScreen(
 
                         AnimatedVisibility(visible = showEnvSliders) {
                             C58LakeAndDepthBar(
+                                isHighland = isHighland,
                                 lakeLevelAslM = lakeLevelAslM,
                                 verticalExaggeration = verticalExaggeration,
                                 onLakeLevelChange = { c58ViewModel.setLakeLevel(it) },
@@ -377,7 +384,7 @@ fun C58CorridorScreen(
                         showGroundPiece = true,
                         groundPieceDatumASL = groundDatumAslM,
                         groundPieceUnitsPerMeter = sceneUnitsPerMeter3D,
-                        lakeLevelAslM = if (showWater) lakeLevelAslM else null,
+                        lakeLevelAslM = if (showWater && !isHighland) lakeLevelAslM else null,
                         overlayBuildings3D = houses3d,
                         overlayRoadSegments3D = roads3d,
                         overlayRoadSymbols3D = symbols3d,
@@ -415,6 +422,7 @@ fun C58CorridorScreen(
 
                         AnimatedVisibility(visible = showEnvSliders) {
                             C58LakeAndDepthBar(
+                                isHighland = isHighland,
                                 lakeLevelAslM = lakeLevelAslM,
                                 verticalExaggeration = verticalExaggeration,
                                 onLakeLevelChange = { c58ViewModel.setLakeLevel(it) },
@@ -449,7 +457,7 @@ fun C58CorridorScreen(
                         showGroundPiece = true,
                         groundPieceDatumASL = groundDatumAslM,
                         groundPieceUnitsPerMeter = sceneUnitsPerMeter3D,
-                        lakeLevelAslM = if (showWater) lakeLevelAslM else null,
+                        lakeLevelAslM = if (showWater && !isHighland) lakeLevelAslM else null,
                         overlayBuildings3D = houses3d,
                         overlayRoadSegments3D = roads3d,
                         overlayRoadSymbols3D = symbols3d,
@@ -680,6 +688,7 @@ private fun C58SectorChip(
 
 @Composable
 private fun C58LakeAndDepthBar(
+    isHighland: Boolean,
     lakeLevelAslM: Float,
     verticalExaggeration: Float,
     onLakeLevelChange: (Float) -> Unit,
@@ -700,27 +709,29 @@ private fun C58LakeAndDepthBar(
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 2.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "LAKE LEVEL: ${"%.1f".format(lakeLevelAslM)}m ASL",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    color = CyberCyan
-                )
-                Slider(
-                    value = lakeLevelAslM.coerceIn(594f, 620f),
-                    onValueChange = onLakeLevelChange,
-                    valueRange = 594f..620f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = CyberCyan,
-                        activeTrackColor = CyberCyan,
-                        inactiveTrackColor = DarkSurfaceElevated
-                    ),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .testTag("c58_lake_level_slider")
-                )
+            if (!isHighland) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "LAKE LEVEL: ${"%.1f".format(lakeLevelAslM)}m ASL",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = CyberCyan
+                    )
+                    Slider(
+                        value = lakeLevelAslM.coerceIn(594f, 620f),
+                        onValueChange = onLakeLevelChange,
+                        valueRange = 594f..620f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = CyberCyan,
+                            activeTrackColor = CyberCyan,
+                            inactiveTrackColor = DarkSurfaceElevated
+                        ),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .testTag("c58_lake_level_slider")
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -750,6 +761,7 @@ private fun C58LakeAndDepthBar(
 
 @Composable
 private fun C58MapToolbar(
+    bundleLengthKm: Float,
     viewWidthM: Float,
     show1mGrid: Boolean,
     showElevationRaster: Boolean,
@@ -761,7 +773,7 @@ private fun C58MapToolbar(
     showHouses: Boolean,
     showPois: Boolean,
     showEnvSliders: Boolean,
-    onZoomPreset: (Float) -> Unit,
+    onZoomPreset: (Float, Boolean) -> Unit,
     onToggleGrid: () -> Unit,
     onToggleRaster: () -> Unit,
     onToggleWater: () -> Unit,
@@ -780,17 +792,18 @@ private fun C58MapToolbar(
             .padding(horizontal = 8.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        val fullPresetW = kotlin.math.max(14_000f, bundleLengthKm * 680f)
         val presets = listOf(
-            68_000f to "Full 101km",
+            fullPresetW to "Full ${bundleLengthKm.roundToInt()}km",
             10_000f to "10km",
             3_200f to "3km Width",
             400f to "400m",
             40f to "1m GRID"
         )
-        presets.forEach { (wM, lbl) ->
+        presets.forEachIndexed { idx, (wM, lbl) ->
             val active = kotlin.math.abs(viewWidthM - wM) < wM * 0.28f
             C58TogglePill(lbl, active, NeonLime, "c58_zoom_${lbl.lowercase().replace(" ", "_")}") {
-                onZoomPreset(wM)
+                onZoomPreset(wM, idx == 0)
             }
         }
         C58TogglePill("Lake/Depth", showEnvSliders, CyberCyan, "c58_layer_env_sliders", onToggleEnvSliders)

@@ -1355,7 +1355,10 @@ def find_enclosing_compound(
 
 # ── Upgrade MAGT -> v2 ───────────────────────────────────────────────────────────
 
-def upgrade_magt_to_v2(path: str) -> None:
+def upgrade_magt_to_v2(
+    path: str,
+    extra_road_segs: Optional[List[Tuple[float, float, float, float, float]]] = None,
+) -> None:
     data = open(path, "rb").read()
     pos = 0
 
@@ -1429,7 +1432,8 @@ def upgrade_magt_to_v2(path: str) -> None:
         xm, ym, elev = rd("<fff")
         pois.append((nid, pname, cat, xm, ym, elev))
 
-    road_index = RoadSpatialIndex(road_segs)
+    all_road_segs = road_segs + extra_road_segs if extra_road_segs else road_segs
+    road_index = RoadSpatialIndex(all_road_segs)
     comp_items = [(b[0], b[1], b[2], b[3], b[7], b[9], b[10], b[11]) for b in bldgs_raw]
     comp_set, comp_grid = build_compound_spatial_index(comp_items)
     comp_idx_set = set(comp_set)

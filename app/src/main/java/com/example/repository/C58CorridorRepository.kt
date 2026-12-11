@@ -12,10 +12,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
 
-class C58CorridorRepository(private val context: Context) {
+class C58CorridorRepository(
+    private val context: Context,
+    val dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI
+) {
 
     @Volatile
-    private var cachedCenterlineLatLon: List<Pair<Double, Double>> = defaultCenterlineLatLon()
+    private var cachedCenterlineLatLon: List<Pair<Double, Double>> = defaultCenterlineLatLon(dataset)
 
     @Volatile
     private var cachedRibbon: List<C58RibbonVertex> = buildRibbonFromCenterline(cachedCenterlineLatLon)
@@ -25,7 +28,7 @@ class C58CorridorRepository(private val context: Context) {
 
     fun getCorridorSummary(): C58CorridorSummary {
         if (NativeEngineBridge.isLoaded()) {
-            val raw = NativeEngineBridge.nativeGetC58Summary()
+            val raw = NativeEngineBridge.nativeGetC58Summary(dataset.corridorId)
             if (raw.size >= 11) {
                 return C58CorridorSummary(
                     totalLengthM = raw[0],
@@ -47,7 +50,7 @@ class C58CorridorRepository(private val context: Context) {
 
     fun getCorridorRibbon(): List<C58RibbonVertex> {
         if (NativeEngineBridge.isLoaded()) {
-            val raw = NativeEngineBridge.nativeGetC58CorridorRibbonUtm()
+            val raw = NativeEngineBridge.nativeGetC58CorridorRibbonUtm(dataset.corridorId)
             val count = raw.size / 7
             if (count >= 2) {
                 return List(count) { i ->
@@ -68,12 +71,12 @@ class C58CorridorRepository(private val context: Context) {
     }
 
     fun buildSectorSpecs(summary: C58CorridorSummary): List<C58SectorSpec> {
-        return buildSectorSpecsFromLength(summary.totalLengthM)
+        return buildSectorSpecsFromLength(summary.totalLengthM, dataset)
     }
 
     fun utmToLatLon(utmE: Double, utmN: Double): Pair<Double, Double> {
         if (NativeEngineBridge.isLoaded()) {
-            val raw = NativeEngineBridge.nativeC58UtmToLatLon(utmE, utmN)
+            val raw = NativeEngineBridge.nativeC58UtmToLatLon(dataset.corridorId, utmE, utmN)
             if (raw.size >= 2) return raw[0] to raw[1]
         }
         return utm37SToLatLon(utmE, utmN)
@@ -81,7 +84,7 @@ class C58CorridorRepository(private val context: Context) {
 
     fun projectLatLon(lat: Double, lon: Double): C58Coord {
         if (NativeEngineBridge.isLoaded()) {
-            val raw = NativeEngineBridge.nativeProjectLatLonToC58(lat, lon)
+            val raw = NativeEngineBridge.nativeProjectLatLonToC58(dataset.corridorId, lat, lon)
             if (raw.size >= 5) {
                 return C58Coord(
                     lat = lat,
@@ -109,7 +112,7 @@ class C58CorridorRepository(private val context: Context) {
 
     fun inspectAtUtm(utmE: Double, utmN: Double): C58InspectedCell {
         if (NativeEngineBridge.isLoaded()) {
-            val raw = NativeEngineBridge.nativeGetC58TelemetryAtUtm(utmE, utmN)
+            val raw = NativeEngineBridge.nativeGetC58TelemetryAtUtm(dataset.corridorId, utmE, utmN)
             if (raw.size >= 11) {
                 return C58InspectedCell(
                     lat = raw[0],
@@ -128,7 +131,8 @@ class C58CorridorRepository(private val context: Context) {
         }
         val (lat, lon) = utm37SToLatLon(utmE, utmN)
         val (ch, off, inside) = projectUtm(utmE, utmN, cachedRibbon, cachedSummary)
-        val elev = baselineProfileElev(ch, off)
+        val elev = baselineProfileElev(ch, off, dataset)
+        val isBasinWater = !dataset.isHighland && elev <= 602.5f
         return C58InspectedCell(
             lat = lat,
             lon = lon,
@@ -139,8 +143,8 @@ class C58CorridorRepository(private val context: Context) {
             insideCorridor = inside,
             elevM = elev,
             slopeDeg = 2.5f,
-            waterDepthM = if (elev <= 602.5f) (602.5f - elev).coerceAtLeast(0.1f) else 0f,
-            isWater = elev <= 602.5f
+            waterDepthM = if (isBasinWater) (602.5f - elev).coerceAtLeast(0.1f) else 0f,
+            isWater = isBasinWater
         )
     }
 
@@ -158,6 +162,7 @@ class C58CorridorRepository(private val context: Context) {
             }
         }
         NativeEngineBridge.nativeSetC58LakeAndWater(
+            corridorId = dataset.corridorId,
             lakeLevelAslM = lakeLevelAslM,
             polyMetaPacked = metaList.toIntArray(),
             coordsEN = coordList.toDoubleArray()
@@ -169,7 +174,7 @@ class C58CorridorRepository(private val context: Context) {
         val ribbon = getCorridorRibbon()
         val sectors = buildSectorSpecs(summary)
         val centerline = if (NativeEngineBridge.isLoaded()) {
-            val raw = NativeEngineBridge.nativeGetC58DefaultCenterlineLatLon()
+            val raw = NativeEngineBridge.nativeGetC58DefaultCenterlineLatLon(dataset.corridorId)
             val n = raw.size / 2
             if (n >= 2) List(n) { i -> raw[i * 2] to raw[i * 2 + 1] } else cachedCenterlineLatLon
         } else {
@@ -177,7 +182,14 @@ class C58CorridorRepository(private val context: Context) {
         }
         return C58CorridorBundle(
             summary = summary,
-            metadata = C58CorridorMetadata(isBinaryServed = false),
+            metadata = C58CorridorMetadata(
+                routeName = dataset.routeName,
+                lakeLevelAslM = dataset.defaultLakeLevelAslM,
+                elevMinM = if (dataset.isHighland) 1645f else 596f,
+                elevMaxM = if (dataset.isHighland) 1905f else 1820f,
+                elevMeanM = if (dataset.isHighland) 1770f else 1240f,
+                isBinaryServed = false
+            ),
             centerlineLatLon = centerline,
             ribbon = ribbon,
             sectors = sectors,
@@ -191,12 +203,12 @@ class C58CorridorRepository(private val context: Context) {
 
     suspend fun loadBinaryAssetBundle(): C58CorridorBundle? = withContext(Dispatchers.IO) {
         val bytes = try {
-            context.assets.open(BINARY_ASSET_PATH).use { it.readBytes() }
+            context.assets.open(dataset.binaryAssetPath).use { it.readBytes() }
         } catch (_: Throwable) {
             null
         } ?: return@withContext null
 
-        val bundle = parseBinaryBytes(bytes)
+        val bundle = parseBinaryBytes(bytes, dataset)
         cachedCenterlineLatLon = bundle.centerlineLatLon
         cachedRibbon = bundle.ribbon
         cachedSummary = bundle.summary
@@ -205,7 +217,7 @@ class C58CorridorRepository(private val context: Context) {
     }
 
     fun parseBinaryStream(input: InputStream): C58CorridorBundle {
-        val bundle = parseBinaryBytes(input.readBytes())
+        val bundle = parseBinaryBytes(input.readBytes(), dataset)
         cachedCenterlineLatLon = bundle.centerlineLatLon
         cachedRibbon = bundle.ribbon
         cachedSummary = bundle.summary
@@ -220,10 +232,10 @@ class C58CorridorRepository(private val context: Context) {
                 packedCl[i * 2] = bundle.centerlineLatLon[i].first
                 packedCl[i * 2 + 1] = bundle.centerlineLatLon[i].second
             }
-            NativeEngineBridge.nativeSetC58Centerline(packedCl)
+            NativeEngineBridge.nativeSetC58Centerline(dataset.corridorId, packedCl)
         }
         bundle.demGrid?.let { dem ->
-            NativeEngineBridge.nativeSetC58DemGrid(dem.uCols, dem.vRows, dem.elevationsM)
+            NativeEngineBridge.nativeSetC58DemGrid(dataset.corridorId, dem.uCols, dem.vRows, dem.elevationsM)
         }
         val roadSegs = ArrayList<Double>(bundle.roads.size * 10)
         for (road in bundle.roads) {
@@ -256,7 +268,7 @@ class C58CorridorRepository(private val context: Context) {
             houseRects.add(maxE)
             houseRects.add(maxN)
         }
-        NativeEngineBridge.nativeSetC58Footprints(roadSegs.toDoubleArray(), houseRects.toDoubleArray())
+        NativeEngineBridge.nativeSetC58Footprints(dataset.corridorId, roadSegs.toDoubleArray(), houseRects.toDoubleArray())
         syncLakeLevelToCpp(bundle.metadata.lakeLevelAslM, bundle.waterPolygons)
         NativeEngineBridge.nativeParseBuildingsFromBinary(rawBytes, true)
     }
@@ -335,7 +347,7 @@ class C58CorridorRepository(private val context: Context) {
                     "properties",
                     JSONObject().apply {
                         put("feature_class", "corridor_boundary")
-                        put("name", "Route C58 ±1.5 km Swath")
+                        put("name", "${bundle.metadata.routeName} Swath")
                         put("width_km", bundle.summary.fullWidthKm.toDouble())
                     }
                 )
@@ -504,6 +516,7 @@ class C58CorridorRepository(private val context: Context) {
 
     companion object {
         const val BINARY_ASSET_PATH = "terrain_grid/c58_corridor_3km.bin"
+        const val LANGATA_BINARY_ASSET_PATH = "terrain_grid/langata_road_3km.bin"
         private const val HALF_WIDTH_M = 1500.0
 
         private const val WGS84_A = 6378137.0
@@ -531,6 +544,19 @@ class C58CorridorRepository(private val context: Context) {
             -1.3340 to 36.7660
         )
 
+        private val DEFAULT_LANGATA_ANCHORS = arrayOf(
+            -1.32273 to 36.70758,
+            -1.33020 to 36.73250,
+            -1.33590 to 36.76410,
+            -1.33420 to 36.77450,
+            -1.33090 to 36.78380,
+            -1.32640 to 36.79450,
+            -1.32040 to 36.80580,
+            -1.31450 to 36.81480,
+            -1.30920 to 36.82120,
+            -1.30483 to 36.82625
+        )
+
         private val SECTOR_TITLES = arrayOf(
             "Magadi Town -> Magadi North",
             "Magadi North -> Ol Keju Nero",
@@ -544,6 +570,19 @@ class C58CorridorRepository(private val context: Context) {
             "Ongata Rongai -> Bomas"
         )
 
+        private val LANGATA_SECTOR_TITLES = arrayOf(
+            "Karen Roundabout -> Miotoni",
+            "Mukoma -> Tangaza",
+            "Galleria -> Bomas of Kenya",
+            "KWS Gate -> Hardy Estate",
+            "Uhuru Gardens -> S. Bypass",
+            "Carnivore -> Nairobi Dam",
+            "Wilson Airport -> Aerodrome",
+            "T-Mall -> Mai Mahiu Rd",
+            "Madaraka -> Strathmore",
+            "Nyayo -> Lusaka Roundabout"
+        )
+
         private fun catmullRom(p0: Double, p1: Double, p2: Double, p3: Double, t: Double): Double {
             val t2 = t * t
             val t3 = t2 * t
@@ -555,14 +594,15 @@ class C58CorridorRepository(private val context: Context) {
                 )
         }
 
-        fun defaultCenterlineLatLon(): List<Pair<Double, Double>> {
-            val n = DEFAULT_ANCHORS.size
+        fun defaultCenterlineLatLon(dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI): List<Pair<Double, Double>> {
+            val anchors = if (dataset == CorridorDatasetId.LANGATA_NAIROBI) DEFAULT_LANGATA_ANCHORS else DEFAULT_ANCHORS
+            val n = anchors.size
             val out = ArrayList<Pair<Double, Double>>((n - 1) * 5 + 1)
             for (i in 0 until n - 1) {
-                val p0 = DEFAULT_ANCHORS[max(0, i - 1)]
-                val p1 = DEFAULT_ANCHORS[i]
-                val p2 = DEFAULT_ANCHORS[i + 1]
-                val p3 = DEFAULT_ANCHORS[min(n - 1, i + 2)]
+                val p0 = anchors[max(0, i - 1)]
+                val p1 = anchors[i]
+                val p2 = anchors[i + 1]
+                val p3 = anchors[min(n - 1, i + 2)]
                 for (s in 0 until 5) {
                     val t = s / 5.0
                     val lat = catmullRom(p0.first, p1.first, p2.first, p3.first, t)
@@ -570,7 +610,7 @@ class C58CorridorRepository(private val context: Context) {
                     out.add(lat to lon)
                 }
             }
-            out.add(DEFAULT_ANCHORS.last())
+            out.add(anchors.last())
             return out
         }
 
@@ -783,7 +823,17 @@ class C58CorridorRepository(private val context: Context) {
             return Triple(bestChainage, bestSignedOffset.toFloat(), inside)
         }
 
-        private fun baselineProfileElev(chainageM: Double, offsetM: Float): Float {
+        private fun baselineProfileElev(
+            chainageM: Double,
+            offsetM: Float,
+            dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI
+        ): Float {
+            if (dataset.isHighland) {
+                val km = (chainageM / 1000.0).coerceIn(0.0, 18.0)
+                val roadElev = 1835.0 - km * 10.2
+                val offFactor = (offsetM / 1500.0) * -22.0
+                return (roadElev + offFactor).toFloat()
+            }
             val km = (chainageM / 1000.0).coerceIn(0.0, 105.0)
             val roadElev = when {
                 km < 22.0 -> 602.0 + km * 6.5
@@ -806,8 +856,12 @@ class C58CorridorRepository(private val context: Context) {
             return (roadElev + offFactor * 14.0).toFloat()
         }
 
-        fun buildSectorSpecsFromLength(totalLengthM: Double): List<C58SectorSpec> {
+        fun buildSectorSpecsFromLength(
+            totalLengthM: Double,
+            dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI
+        ): List<C58SectorSpec> {
             val safeTotal = totalLengthM.coerceAtLeast(10_000.0)
+            val titles = if (dataset == CorridorDatasetId.LANGATA_NAIROBI) LANGATA_SECTOR_TITLES else SECTOR_TITLES
             return List(10) { i ->
                 val startM = (i * safeTotal) / 10.0
                 val endM = ((i + 1) * safeTotal) / 10.0
@@ -816,7 +870,7 @@ class C58CorridorRepository(private val context: Context) {
                 C58SectorSpec(
                     index = i + 1,
                     shortLabel = "S${i + 1} ($sKm-${eKm}km)",
-                    title = SECTOR_TITLES.getOrElse(i) { "Sector ${i + 1}" },
+                    title = titles.getOrElse(i) { "Sector ${i + 1}" },
                     startChainageM = startM,
                     endChainageM = endM
                 )
@@ -831,7 +885,10 @@ class C58CorridorRepository(private val context: Context) {
             return String(bytes, Charsets.UTF_8)
         }
 
-        fun parseBinaryBytes(bytes: ByteArray): C58CorridorBundle {
+        fun parseBinaryBytes(
+            bytes: ByteArray,
+            dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI
+        ): C58CorridorBundle {
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             val magic = ByteArray(4)
             buf.get(magic)
@@ -862,7 +919,12 @@ class C58CorridorRepository(private val context: Context) {
             val centerline = List(clCount) { buf.double to buf.double }
             val ribbon = buildRibbonFromCenterline(centerline)
             val summary = computeSummary(centerline, ribbon)
-            val sectors = buildSectorSpecsFromLength(summary.totalLengthM)
+            val effectiveDataset = if (routeName.contains("Lang", ignoreCase = true) || elevMinM >= 750f) {
+                CorridorDatasetId.LANGATA_NAIROBI
+            } else {
+                dataset
+            }
+            val sectors = buildSectorSpecsFromLength(summary.totalLengthM, effectiveDataset)
 
             val demSrcName = readString(buf)
             val uCols = buf.int
@@ -915,8 +977,8 @@ class C58CorridorRepository(private val context: Context) {
                 val ref = readString(buf)
                 val htype = readString(buf)
                 val surface = readString(buf)
-                val rname = if (ref.isBlank() && rawRname.startsWith("C58 ") && rawRname.contains('#')) {
-                    "Unnamed " + rawRname.removePrefix("C58 ")
+                val rname = if (ref.isBlank() && (rawRname.startsWith("C58 ") || rawRname.startsWith("Langata Road ")) && rawRname.contains('#')) {
+                    "Unnamed road #" + rawRname.substringAfter('#')
                 } else {
                     rawRname
                 }

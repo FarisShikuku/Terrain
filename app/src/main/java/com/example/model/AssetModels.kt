@@ -7,9 +7,11 @@ enum class MainAppView(
     val subtitle: String = "",
     val category: String = "Binary GIS & Terrain"
 ) {
-    MAGADI_TOWN_3X5("Magadi Town 3×5km (1m)", "magadi_town", "🏙️", "Binary OSM Roads, Buildings & 1m DEM", "Magadi & C58 Binary Datasets"),
-    C58_CORRIDOR_3KM("Route C58 ±1.5km Map", "c58_corridor", "🛣️", "Non-Box 3km Ribbon • Buildings & Roads", "Magadi & C58 Binary Datasets"),
-    KENYA_GRID_VIEW("Magadi & C58 Binary Data", "map", "🗺️", "Corridor Ribbon, 25 Terrain Chunks & .bin", "Magadi & C58 Binary Datasets"),
+    MAGADI_TOWN_3X5("Magadi Town 3×5km (1m)", "magadi_town", "🏙️", "Binary OSM Roads, Buildings & 1m DEM", "Magadi, C58, Lang'ata & Mombasa"),
+    C58_CORRIDOR_3KM("Route C58 ±1.5km Map", "c58_corridor", "🛣️", "Non-Box 3km Ribbon • Buildings & Roads", "Magadi, C58, Lang'ata & Mombasa"),
+    LANGATA_CORRIDOR_3KM("Lang'ata Road ±1.5km", "langata_corridor", "🛣️", "Nairobi Non-Box 3km Ribbon • OSM & DEM", "Magadi, C58, Lang'ata & Mombasa"),
+    MOMBASA_BLOCKS("Mombasa County (1m)", "mombasa_county", "🏝️", "Combined Coastal County • OSM & 1m DEM", "Magadi, C58, Lang'ata & Mombasa"),
+    KENYA_GRID_VIEW("Magadi & C58 Binary Data", "map", "🗺️", "Corridor Ribbon, 25 Terrain Chunks & .bin", "Magadi, C58, Lang'ata & Mombasa"),
     TERRAIN_VIEW("Procedural Terrain", "terrain", "⛰️", "Magadi C58 50km Terrain, Contours & CDLOD", "Magadi Terrain Engine"),
     ROAD_VIEW("Road Network System", "road", "🛣️", "C++ Bridges, Splines, Lanes & Shaders", "C58 Road Engineering")
 }

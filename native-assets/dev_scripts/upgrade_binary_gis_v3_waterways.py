@@ -425,9 +425,9 @@ def upgrade_magt_v3() -> None:
     print(f"MAGT v3 written: {len(packed_ways)} waterways appended ({len(out)/1024.0:.1f} KB total)", flush=True)
 
 
-def upgrade_c58b_v3() -> None:
-    print(f"\n=== Upgrading C58B -> v3 (Rivers & Streams): {C58_BIN_PATH} ===", flush=True)
-    raw = open(C58_BIN_PATH, "rb").read()
+def upgrade_c58b_v3(bin_path: str = C58_BIN_PATH, n_boxes: int = 20) -> None:
+    print(f"\n=== Upgrading C58B -> v3 (Rivers & Streams): {bin_path} ===", flush=True)
+    raw = open(bin_path, "rb").read()
     assert raw[:4] == b"C58B"
     poi_end, info = find_c58b_poi_end_offset(raw)
     ref_e, ref_n = info["ref_e"], info["ref_n"]
@@ -486,9 +486,8 @@ def upgrade_c58b_v3() -> None:
         idx = int(math.floor((ch / total_len_m) * 10.0)) + 1
         return max(1, min(10, idx))
 
-    # Build ~20 small slice bounding boxes along C58 centerline so Overpass is super fast
-    n_boxes = 20
-    step = max(1, len(centerline) // n_boxes)
+    # Build small slice bounding boxes along corridor centerline so Overpass is super fast
+    step = max(1, len(centerline) // max(1, n_boxes))
     way_map: Dict[int, tuple] = {}
     for b_idx in range(n_boxes):
         i0 = b_idx * step
@@ -561,7 +560,7 @@ def upgrade_c58b_v3() -> None:
         for p in pts[:65535]:
             append_pt4(out, p)
 
-    with open(C58_BIN_PATH, "wb") as f:
+    with open(bin_path, "wb") as f:
         f.write(out)
 
     type_hist: Dict[str, int] = {}
@@ -571,11 +570,16 @@ def upgrade_c58b_v3() -> None:
         if "#" not in w[1]:
             named_count += 1
     print(
-        f"C58B v3 written: {len(packed_ways)} waterways ({named_count} named, types={type_hist}) ({len(out)/(1024*1024):.2f} MB total)",
+        f"C58B v3 written ({bin_path}): {len(packed_ways)} waterways ({named_count} named, types={type_hist}) ({len(out)/(1024*1024):.2f} MB total)",
         flush=True,
     )
 
 
 if __name__ == "__main__":
-    upgrade_magt_v3()
-    upgrade_c58b_v3()
+    import sys
+    if len(sys.argv) > 1:
+        for arg in sys.argv[1:]:
+            upgrade_c58b_v3(arg)
+    else:
+        upgrade_magt_v3()
+        upgrade_c58b_v3(C58_BIN_PATH)

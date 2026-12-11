@@ -245,60 +245,63 @@ object NativeEngineBridge {
         distressDepthM: Float, hasDrainageAndCurbs: Boolean
     ): IntArray
 
-    // ─── MAGADI TOWN 3 KM x 5 KM (1 M GRID RESOLUTION) JNI ───────────────────────
-    external fun nativeGetMagadiTownBounds(): DoubleArray
-    external fun nativeMagadiTownLatLonToLocalAndUtm(lat: Double, lon: Double): DoubleArray
-    external fun nativeSetMagadiTownDemGrid(cols: Int, rows: Int, elevationsM: FloatArray)
-    external fun nativeSetMagadiTownFootprints(roadSegsPacked: FloatArray, buildingRectsPacked: FloatArray)
-    external fun nativeSetMagadiTownLakeAndWater(lakeLevelAslM: Float, polyMetaPacked: IntArray, coordsXY: FloatArray)
+    // ─── MAGADI TOWN & MOMBASA BLOCKS (1 M GRID RESOLUTION) JNI ───────────────────
+    external fun nativeConfigureMagadiTownBounds(
+        engineId: Int, centerLat: Double, centerLon: Double, widthM: Double, heightM: Double
+    )
+    external fun nativeGetMagadiTownBounds(engineId: Int = 0): DoubleArray
+    external fun nativeMagadiTownLatLonToLocalAndUtm(engineId: Int = 0, lat: Double, lon: Double): DoubleArray
+    external fun nativeSetMagadiTownDemGrid(engineId: Int = 0, cols: Int, rows: Int, elevationsM: FloatArray)
+    external fun nativeSetMagadiTownFootprints(engineId: Int = 0, roadSegsPacked: FloatArray, buildingRectsPacked: FloatArray)
+    external fun nativeSetMagadiTownLakeAndWater(engineId: Int = 0, lakeLevelAslM: Float, polyMetaPacked: IntArray, coordsXY: FloatArray)
     external fun nativeSampleMagadiTownRaster(
-        minXM: Float, maxXM: Float, minYM: Float, maxYM: Float, cols: Int, rows: Int
+        engineId: Int = 0, minXM: Float, maxXM: Float, minYM: Float, maxYM: Float, cols: Int, rows: Int
     ): FloatArray
-    external fun nativeGetMagadiTownTelemetryAt(xM: Float, yM: Float): DoubleArray
+    external fun nativeGetMagadiTownTelemetryAt(engineId: Int = 0, xM: Float, yM: Float): DoubleArray
     external fun nativeGenerateMagadiTownOverviewVertices(
-        resX: Int, resZ: Int, contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
+        engineId: Int = 0, resX: Int, resZ: Int, contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
     ): FloatArray
     external fun nativeGenerateMagadiTownOverviewIndices(
-        resX: Int, resZ: Int, contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
+        engineId: Int = 0, resX: Int, resZ: Int, contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
     ): IntArray
     external fun nativeGenerateMagadiTown1mWindowVertices(
-        centerXM: Float, centerYM: Float, windowCells: Int, contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
+        engineId: Int = 0, centerXM: Float, centerYM: Float, windowCells: Int, contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
     ): FloatArray
     external fun nativeGenerateMagadiTown1mWindowIndices(
-        centerXM: Float, centerYM: Float, windowCells: Int, contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
+        engineId: Int = 0, centerXM: Float, centerYM: Float, windowCells: Int, contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
     ): IntArray
 
-    // ─── ROUTE C58 NON-BOX 3 KM CORRIDOR (+/- 1.5 KM LEFT/RIGHT) JNI ─────────────
-    external fun nativeGetC58DefaultCenterlineLatLon(): DoubleArray
-    external fun nativeSetC58Centerline(latLonPairs: DoubleArray)
-    external fun nativeGetC58Summary(): DoubleArray
-    external fun nativeGetC58CorridorRibbonUtm(): DoubleArray
-    external fun nativeProjectLatLonToC58(lat: Double, lon: Double): DoubleArray
-    external fun nativeC58UtmToLatLon(utmEast: Double, utmNorth: Double): DoubleArray
-    external fun nativeSetC58DemGrid(uCols: Int, vRows: Int, elevationsM: FloatArray)
-    external fun nativeSetC58Footprints(roadSegsUtm5: DoubleArray, buildingRectsUtm4: DoubleArray)
-    external fun nativeSetC58LakeAndWater(lakeLevelAslM: Float, polyMetaPacked: IntArray, coordsEN: DoubleArray)
+    // ─── NON-BOX 3 KM CORRIDOR (+/- 1.5 KM LEFT/RIGHT) JNI ───────────────────────
+    external fun nativeGetC58DefaultCenterlineLatLon(corridorId: Int): DoubleArray
+    external fun nativeSetC58Centerline(corridorId: Int, latLonPairs: DoubleArray)
+    external fun nativeGetC58Summary(corridorId: Int): DoubleArray
+    external fun nativeGetC58CorridorRibbonUtm(corridorId: Int): DoubleArray
+    external fun nativeProjectLatLonToC58(corridorId: Int, lat: Double, lon: Double): DoubleArray
+    external fun nativeC58UtmToLatLon(corridorId: Int, utmEast: Double, utmNorth: Double): DoubleArray
+    external fun nativeSetC58DemGrid(corridorId: Int, uCols: Int, vRows: Int, elevationsM: FloatArray)
+    external fun nativeSetC58Footprints(corridorId: Int, roadSegsUtm5: DoubleArray, buildingRectsUtm4: DoubleArray)
+    external fun nativeSetC58LakeAndWater(corridorId: Int, lakeLevelAslM: Float, polyMetaPacked: IntArray, coordsEN: DoubleArray)
     external fun nativeSampleC58UtmRaster(
-        minUtmE: Double, maxUtmE: Double, minUtmN: Double, maxUtmN: Double, cols: Int, rows: Int
+        corridorId: Int, minUtmE: Double, maxUtmE: Double, minUtmN: Double, maxUtmN: Double, cols: Int, rows: Int
     ): FloatArray
-    external fun nativeGetC58TelemetryAtUtm(utmE: Double, utmN: Double): DoubleArray
+    external fun nativeGetC58TelemetryAtUtm(corridorId: Int, utmE: Double, utmN: Double): DoubleArray
     external fun nativeGetC58Sector3dTransform(
-        sectorStartM: Double, sectorEndM: Double, resU: Int, resV: Int, verticalExaggeration: Float
+        corridorId: Int, sectorStartM: Double, sectorEndM: Double, resU: Int, resV: Int, verticalExaggeration: Float
     ): DoubleArray
     external fun nativeGenerateC58SectorVertices(
-        sectorStartM: Double, sectorEndM: Double, resU: Int, resV: Int,
+        corridorId: Int, sectorStartM: Double, sectorEndM: Double, resU: Int, resV: Int,
         contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
     ): FloatArray
     external fun nativeGenerateC58SectorIndices(
-        sectorStartM: Double, sectorEndM: Double, resU: Int, resV: Int,
+        corridorId: Int, sectorStartM: Double, sectorEndM: Double, resU: Int, resV: Int,
         contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
     ): IntArray
     external fun nativeGenerateC581mWindowVertices(
-        centerUtmE: Double, centerUtmN: Double, windowCells: Int,
+        corridorId: Int, centerUtmE: Double, centerUtmN: Double, windowCells: Int,
         contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
     ): FloatArray
     external fun nativeGenerateC581mWindowIndices(
-        centerUtmE: Double, centerUtmN: Double, windowCells: Int,
+        corridorId: Int, centerUtmE: Double, centerUtmN: Double, windowCells: Int,
         contourInterval: Float, stepTerracing: Float, verticalExaggeration: Float
     ): IntArray
 
@@ -1206,13 +1209,14 @@ object NativeEngineBridge {
         resZ: Int = 101,
         contourInterval: Float = 10f,
         stepTerracing: Float = 0f,
-        verticalExaggeration: Float = 2.4f
+        verticalExaggeration: Float = 2.4f,
+        engineId: Int = 0
     ): TerrainMesh3D = safeNativeCall(emptyTerrainMesh(resX, resZ)) {
         val verts = nativeGenerateMagadiTownOverviewVertices(
-            resX, resZ, contourInterval, stepTerracing, verticalExaggeration
+            engineId, resX, resZ, contourInterval, stepTerracing, verticalExaggeration
         )
         val indices = nativeGenerateMagadiTownOverviewIndices(
-            resX, resZ, contourInterval, stepTerracing, verticalExaggeration
+            engineId, resX, resZ, contourInterval, stepTerracing, verticalExaggeration
         )
         unpackPlainTerrainMesh(verts, indices, resX, resZ)
     }
@@ -1223,15 +1227,16 @@ object NativeEngineBridge {
         windowCells: Int = 64,
         contourInterval: Float = 2f,
         stepTerracing: Float = 0f,
-        verticalExaggeration: Float = 1.6f
+        verticalExaggeration: Float = 1.6f,
+        engineId: Int = 0
     ): TerrainMesh3D {
         val gridSize = windowCells.coerceIn(24, 80) + 1
         return safeNativeCall(emptyTerrainMesh(gridSize, gridSize)) {
             val verts = nativeGenerateMagadiTown1mWindowVertices(
-                centerXM, centerYM, windowCells, contourInterval, stepTerracing, verticalExaggeration
+                engineId, centerXM, centerYM, windowCells, contourInterval, stepTerracing, verticalExaggeration
             )
             val indices = nativeGenerateMagadiTown1mWindowIndices(
-                centerXM, centerYM, windowCells, contourInterval, stepTerracing, verticalExaggeration
+                engineId, centerXM, centerYM, windowCells, contourInterval, stepTerracing, verticalExaggeration
             )
             unpackPlainTerrainMesh(verts, indices, gridSize, gridSize)
         }
@@ -1246,16 +1251,17 @@ object NativeEngineBridge {
         resV: Int = 85,
         contourInterval: Float = 15f,
         stepTerracing: Float = 0f,
-        verticalExaggeration: Float = 2.2f
+        verticalExaggeration: Float = 2.2f,
+        corridorId: Int = 0
     ): TerrainMesh3D {
         val ru = resU.coerceIn(9, 81)
         val rv = resV.coerceIn(15, 141)
         return safeNativeCall(emptyTerrainMesh(ru, rv)) {
             val verts = nativeGenerateC58SectorVertices(
-                sectorStartM, sectorEndM, ru, rv, contourInterval, stepTerracing, verticalExaggeration
+                corridorId, sectorStartM, sectorEndM, ru, rv, contourInterval, stepTerracing, verticalExaggeration
             )
             val indices = nativeGenerateC58SectorIndices(
-                sectorStartM, sectorEndM, ru, rv, contourInterval, stepTerracing, verticalExaggeration
+                corridorId, sectorStartM, sectorEndM, ru, rv, contourInterval, stepTerracing, verticalExaggeration
             )
             unpackPlainTerrainMesh(verts, indices, ru, rv)
         }
@@ -1267,15 +1273,16 @@ object NativeEngineBridge {
         windowCells: Int = 64,
         contourInterval: Float = 2f,
         stepTerracing: Float = 0f,
-        verticalExaggeration: Float = 1.6f
+        verticalExaggeration: Float = 1.6f,
+        corridorId: Int = 0
     ): TerrainMesh3D {
         val gridSize = windowCells.coerceIn(24, 96) + 1
         return safeNativeCall(emptyTerrainMesh(gridSize, gridSize)) {
             val verts = nativeGenerateC581mWindowVertices(
-                centerUtmE, centerUtmN, windowCells, contourInterval, stepTerracing, verticalExaggeration
+                corridorId, centerUtmE, centerUtmN, windowCells, contourInterval, stepTerracing, verticalExaggeration
             )
             val indices = nativeGenerateC581mWindowIndices(
-                centerUtmE, centerUtmN, windowCells, contourInterval, stepTerracing, verticalExaggeration
+                corridorId, centerUtmE, centerUtmN, windowCells, contourInterval, stepTerracing, verticalExaggeration
             )
             unpackPlainTerrainMesh(verts, indices, gridSize, gridSize)
         }

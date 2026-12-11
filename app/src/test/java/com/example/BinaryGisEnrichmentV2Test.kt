@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.model.CorridorDatasetId
 import com.example.repository.C58CorridorRepository
 import com.example.repository.MagadiTownRepository
 import com.example.ui.components.GisLandmarkKind
@@ -371,5 +372,166 @@ class BinaryGisEnrichmentV2Test {
             fenced.map { h -> h.fencePolygon.map { it.utmEast to it.utmNorth } }
         )
         assertEquals("C58 corridor fences must have 0 road overlaps/crossings", 0, collisions)
+    }
+
+    @Test
+    fun testLangataRoadCorridorBinaryV3EnrichmentAndZeroRoadCollisions() {
+        val binFile = resolveAssetFile("langata_road_3km.bin")
+        val bundle = C58CorridorRepository.parseBinaryBytes(binFile.readBytes(), CorridorDatasetId.LANGATA_NAIROBI)
+        assertTrue("Expected Lang'ata metadata binary flag", bundle.metadata.isBinaryServed)
+        assertTrue(
+            "Expected Nairobi highland elevMinM in 1550..1720m, got ${bundle.metadata.elevMinM}",
+            bundle.metadata.elevMinM in 1550f..1720f
+        )
+        assertTrue(
+            "Expected Nairobi highland elevMaxM in 1820..2050m, got ${bundle.metadata.elevMaxM}",
+            bundle.metadata.elevMaxM in 1820f..2050f
+        )
+        assertTrue(
+            "Expected Lang'ata corridor length 12..20km, got ${bundle.summary.totalLengthKm}",
+            bundle.summary.totalLengthKm in 12f..20f
+        )
+        assertTrue("Expected >= 25,000 houses in Lang'ata corridor, got ${bundle.houses.size}", bundle.houses.size >= 25_000)
+        assertTrue("Expected >= 4,000 roads in Lang'ata corridor, got ${bundle.roads.size}", bundle.roads.size >= 4_000)
+        assertTrue("Expected >= 30 waterways in Lang'ata corridor, got ${bundle.waterways.size}", bundle.waterways.size >= 30)
+
+        val commercialKinds = (
+            bundle.houses.map { classifyGisLandmark(it.buildingType, it.amenity, it.name).kind } +
+                bundle.pois.map { classifyGisLandmark(it.category, "", it.name).kind }
+            ).toSet()
+        assertTrue("Expected petrol stations in Lang'ata: $commercialKinds", GisLandmarkKind.PETROL_STATION in commercialKinds)
+        assertTrue("Expected supermarkets/malls in Lang'ata: $commercialKinds", GisLandmarkKind.SUPERMARKET_MALL in commercialKinds)
+        assertTrue("Expected warehouses in Lang'ata: $commercialKinds", GisLandmarkKind.WAREHOUSE_DEPOT in commercialKinds)
+        assertTrue("Expected markets in Lang'ata: $commercialKinds", GisLandmarkKind.MARKET_CENTER in commercialKinds)
+        assertTrue("Expected industrial facilities in Lang'ata: $commercialKinds", GisLandmarkKind.INDUSTRIAL_FACILITY in commercialKinds)
+
+        val fenced = bundle.houses.filter { it.hasFence }
+        assertTrue("Expected >= 5,000 fenced compounds in Lang'ata, got ${fenced.size}", fenced.size >= 5_000)
+        for (h in fenced) {
+            assertTrue("Fence height must be > 0 for ${h.osmId}", h.fenceHeightM > 0f)
+            assertTrue("Fence polygon >= 3 pts for ${h.osmId}", h.fencePolygon.size >= 3)
+            assertTrue("Every fenced structure must have a gate (${h.osmId})", h.hasGate)
+            assertTrue("Gate width must be > 0 for ${h.osmId}", h.gateWidthM > 0f)
+            assertNotNull("Gate coordinate must be populated for ${h.osmId}", h.gateCoord)
+            val totalWallSegs = h.fencePolygon.indices.sumOf { i ->
+                val p0 = h.fencePolygon[i]
+                val p1 = h.fencePolygon[(i + 1) % h.fencePolygon.size]
+                splitFenceEdgeAroundGate(
+                    p0.utmEast.toFloat(), p0.utmNorth.toFloat(),
+                    p1.utmEast.toFloat(), p1.utmNorth.toFloat(),
+                    h.gateCoord?.utmEast?.toFloat(), h.gateCoord?.utmNorth?.toFloat(),
+                    h.gateWidthM
+                ).size
+            }
+            assertTrue("Lang'ata fence ${h.osmId} should keep closed loop segments", totalWallSegs >= h.fencePolygon.size)
+        }
+
+        val (cellSizeM, grid) = buildRoadGrid(
+            bundle.roads.map { r -> r.widthM to r.nodes.map { it.utmEast to it.utmNorth } }
+        )
+        val collisions = countRoadCollisionsForFences(
+            cellSizeM,
+            grid,
+            fenced.map { h -> h.fencePolygon.map { it.utmEast to it.utmNorth } }
+        )
+        assertEquals("Lang'ata corridor fences must have 0 road overlaps/crossings", 0, collisions)
+    }
+
+    @Test
+    fun testMombasaCountyBlocksManifestAndAllBinariesUnder5Mb() {
+        val manifestFile = resolveAssetFile("mombasa_blocks_manifest.json")
+        val blocks = MagadiTownRepository.parseMombasaManifestJson(manifestFile.readText())
+        assertTrue("Expected 2..5 Mombasa blocks, got ${blocks.size}", blocks.size in 2..5)
+
+        val labels = blocks.map { it.label }.toSet()
+        assertEquals("Expected unique block labels", blocks.size, labels.size)
+        assertTrue("Expected Mombasa A in manifest: $labels", "Mombasa A" in labels)
+        assertTrue("Expected Mombasa B in manifest: $labels", "Mombasa B" in labels)
+
+        val parsedBundles = ArrayList<com.example.model.MagadiTownBundle>(blocks.size)
+        for (blk in blocks) {
+            val filename = blk.assetPath.substringAfterLast('/')
+            val binFile = resolveAssetFile(filename)
+            val byteSize = binFile.length()
+            assertTrue(
+                "Block ${blk.label} (${filename}) exceeds 5 MB limit: $byteSize bytes",
+                byteSize in 1L..5_000_000L
+            )
+
+            val bundle = MagadiTownRepository.parseBinaryBytes(binFile.readBytes())
+            assertTrue("Expected binary flag for ${blk.label}", bundle.metadata.isBinaryServed)
+            assertTrue(
+                "Expected full rectangular bounds > 500m for ${blk.label}, got ${bundle.bounds.widthM}x${bundle.bounds.heightM}",
+                bundle.bounds.widthM > 500.0 && bundle.bounds.heightM > 500.0
+            )
+            assertTrue(
+                "Expected realistic coastal min elev in -15..60m for ${blk.label}, got ${bundle.metadata.elevMinM}",
+                bundle.metadata.elevMinM in -15f..60f
+            )
+            assertTrue(
+                "Expected realistic coastal max elev in 5..350m for ${blk.label}, got ${bundle.metadata.elevMaxM}",
+                bundle.metadata.elevMaxM in 5f..350f
+            )
+            assertTrue(
+                "Expected coastal sea level < 2m for ${blk.label}, got ${bundle.metadata.lakeLevelAslM}",
+                bundle.metadata.lakeLevelAslM < 2f
+            )
+            parsedBundles.add(bundle)
+        }
+
+        val combined = MagadiTownRepository.mergeBundlesUnified(parsedBundles, "Mombasa County, Kenya")
+        assertTrue("Expected combined Mombasa metadata binary flag", combined.metadata.isBinaryServed)
+        assertTrue(
+            "Expected combined Mombasa County span > 20km x 22km, got ${combined.bounds.widthM}x${combined.bounds.heightM}",
+            combined.bounds.widthM > 20_000.0 && combined.bounds.heightM > 22_000.0
+        )
+        assertNotNull("Expected unified DEM control grid", combined.demGrid)
+        assertTrue(
+            "Expected unified DEM grid >= 180x180, got ${combined.demGrid?.cols}x${combined.demGrid?.rows}",
+            (combined.demGrid?.cols ?: 0) >= 180 && (combined.demGrid?.rows ?: 0) >= 180
+        )
+        assertTrue("Expected >= 70,000 combined Mombasa buildings, got ${combined.buildings.size}", combined.buildings.size >= 70_000)
+        assertTrue("Expected >= 9,000 combined Mombasa roads, got ${combined.roads.size}", combined.roads.size >= 9_000)
+        assertTrue("Expected >= 20 combined Mombasa waterways, got ${combined.waterways.size}", combined.waterways.size >= 20)
+        assertTrue("Expected >= 10 combined Mombasa water polygons, got ${combined.waterPolygons.size}", combined.waterPolygons.size >= 10)
+
+        val commercialKinds = HashSet<GisLandmarkKind>()
+        for (b in combined.buildings) {
+            commercialKinds.add(classifyGisLandmark(b.buildingType, b.amenity, b.name).kind)
+        }
+        for (p in combined.pois) {
+            commercialKinds.add(classifyGisLandmark(p.category, "", p.name).kind)
+        }
+        assertTrue("Expected petrol stations in Mombasa: $commercialKinds", GisLandmarkKind.PETROL_STATION in commercialKinds)
+        assertTrue("Expected supermarkets/malls in Mombasa: $commercialKinds", GisLandmarkKind.SUPERMARKET_MALL in commercialKinds)
+        assertTrue("Expected warehouses in Mombasa: $commercialKinds", GisLandmarkKind.WAREHOUSE_DEPOT in commercialKinds)
+        assertTrue("Expected markets in Mombasa: $commercialKinds", GisLandmarkKind.MARKET_CENTER in commercialKinds)
+        assertTrue("Expected industrial facilities in Mombasa: $commercialKinds", GisLandmarkKind.INDUSTRIAL_FACILITY in commercialKinds)
+        assertTrue("Expected factories in Mombasa: $commercialKinds", GisLandmarkKind.FACTORY_INDUSTRIAL in commercialKinds)
+
+        val fenced = combined.buildings.filter { it.hasFence }
+        assertTrue("Expected >= 10,000 fenced compounds in combined Mombasa, got ${fenced.size}", fenced.size >= 10_000)
+        for (b in fenced) {
+            assertTrue("Fence height must be > 0 for Mombasa bldg ${b.osmId}", b.fenceHeightM > 0f)
+            assertTrue("Fence polygon >= 3 pts for Mombasa bldg ${b.osmId}", b.fencePolygon.size >= 3)
+            assertTrue("Every fenced building must have a gate (Mombasa ${b.osmId})", b.hasGate)
+            assertNotNull("Gate coordinate must be populated (Mombasa ${b.osmId})", b.gateCoord)
+            val totalWallSegs = b.fencePolygon.indices.sumOf { i ->
+                val p0 = b.fencePolygon[i]
+                val p1 = b.fencePolygon[(i + 1) % b.fencePolygon.size]
+                splitFenceEdgeAroundGate(p0.xM, p0.yM, p1.xM, p1.yM, b.gateCoord?.xM, b.gateCoord?.yM, b.gateWidthM).size
+            }
+            assertTrue("Mombasa fence ${b.osmId} should keep closed loop segments", totalWallSegs >= b.fencePolygon.size)
+        }
+
+        val (cellSizeM, grid) = buildRoadGrid(
+            combined.roads.map { r -> r.widthM to r.nodes.map { it.utmEast to it.utmNorth } }
+        )
+        val collisions = countRoadCollisionsForFences(
+            cellSizeM,
+            grid,
+            fenced.map { b -> b.fencePolygon.map { it.utmEast to it.utmNorth } }
+        )
+        assertEquals("Combined Mombasa County fences must have 0 road overlaps/crossings", 0, collisions)
     }
 }

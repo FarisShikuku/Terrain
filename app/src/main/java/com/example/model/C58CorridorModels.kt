@@ -2,9 +2,38 @@ package com.example.model
 
 import kotlin.math.abs
 
+enum class CorridorDatasetId(
+    val corridorId: Int,
+    val binaryAssetPath: String,
+    val routeName: String,
+    val routeCode: String,
+    val defaultLakeLevelAslM: Float,
+    val isHighland: Boolean,
+    val exportPrefix: String
+) {
+    C58_MAGADI(
+        corridorId = 0,
+        binaryAssetPath = "terrain_grid/c58_corridor_3km.bin",
+        routeName = "Route C58 (Magadi Road • ±1.5 km Non-Box Corridor)",
+        routeCode = "C58",
+        defaultLakeLevelAslM = 602.5f,
+        isHighland = false,
+        exportPrefix = "route_c58"
+    ),
+    LANGATA_NAIROBI(
+        corridorId = 1,
+        binaryAssetPath = "terrain_grid/langata_road_3km.bin",
+        routeName = "Lang'ata Road (Nairobi • ±1.5 km Non-Box Corridor)",
+        routeCode = "UCB2",
+        defaultLakeLevelAslM = 1672.0f,
+        isHighland = true,
+        exportPrefix = "langata_road"
+    )
+}
+
 /**
  * Coordinate projected into WGS84, UTM Zone 37S (EPSG:32737),
- * and Route C58 curvilinear corridor space (chainage along road, signed lateral offset L/R).
+ * and curvilinear corridor space (chainage along road, signed lateral offset L/R).
  */
 data class C58Coord(
     val lat: Double,

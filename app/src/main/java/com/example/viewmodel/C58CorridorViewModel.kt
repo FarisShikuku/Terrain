@@ -34,22 +34,25 @@ data class C58RasterOverlay(
 )
 
 enum class C58SubView(val label: String) {
-    MAP_2D("2D C58 MAP"),
+    MAP_2D("2D CORRIDOR MAP"),
     SPLIT_VIEW("SPLIT 2D+3D"),
     TERRAIN_3D("3D CORRIDOR"),
     DATA_COORDS("HOUSES & ROADS")
 }
 
-class C58CorridorViewModel(application: Application) : AndroidViewModel(application) {
+open class C58CorridorViewModel(
+    application: Application,
+    val dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI
+) : AndroidViewModel(application) {
 
-    private val repo = C58CorridorRepository(application.applicationContext)
+    private val repo = C58CorridorRepository(application.applicationContext, dataset)
 
     private val _baselineBundle = MutableStateFlow(repo.buildBaselineBundle())
 
     private val _extractionState = MutableStateFlow<C58ExtractionUiState>(C58ExtractionUiState.Idle)
     val extractionState: StateFlow<C58ExtractionUiState> = _extractionState.asStateFlow()
 
-    // 0 = ALL (S1..S10), 1..10 = specific 10km corridor sector
+    // 0 = ALL (S1..S10), 1..10 = specific corridor sector
     private val _selectedSector = MutableStateFlow(1)
     val selectedSector: StateFlow<Int> = _selectedSector.asStateFlow()
 
@@ -57,13 +60,13 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
     val activeSubView: StateFlow<C58SubView> = _activeSubView.asStateFlow()
 
     // 2D UTM Zone 37S Map Camera
-    private val _viewCenterUtmE = MutableStateFlow(200_500.0)
+    private val _viewCenterUtmE = MutableStateFlow(if (dataset.isHighland) 251_000.0 else 200_500.0)
     val viewCenterUtmE: StateFlow<Double> = _viewCenterUtmE.asStateFlow()
 
-    private val _viewCenterUtmN = MutableStateFlow(9_794_500.0)
+    private val _viewCenterUtmN = MutableStateFlow(if (dataset.isHighland) 9_853_500.0 else 9_794_500.0)
     val viewCenterUtmN: StateFlow<Double> = _viewCenterUtmN.asStateFlow()
 
-    private val _viewWidthM = MutableStateFlow(9500f) // Clamped 12m (1m grid!) .. 78,000m (full 101km C58 corridor)
+    private val _viewWidthM = MutableStateFlow(9500f) // Clamped 12m (1m grid!) .. 165,000m
     val viewWidthM: StateFlow<Float> = _viewWidthM.asStateFlow()
 
     private val _canvasAspect = MutableStateFlow(1.0f)
@@ -80,13 +83,13 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
     val showPois = MutableStateFlow(true)
 
     // Lake Level & Relief Controls
-    private val _lakeLevelAslM = MutableStateFlow(602.5f)
+    private val _lakeLevelAslM = MutableStateFlow(dataset.defaultLakeLevelAslM)
     val lakeLevelAslM: StateFlow<Float> = _lakeLevelAslM.asStateFlow()
 
     private val _verticalExaggeration = MutableStateFlow(2.2f)
     val verticalExaggeration: StateFlow<Float> = _verticalExaggeration.asStateFlow()
 
-    private val _groundDatumAslM = MutableStateFlow(450f)
+    private val _groundDatumAslM = MutableStateFlow(if (dataset.isHighland) 1600f else 450f)
     val groundDatumAslM: StateFlow<Float> = _groundDatumAslM.asStateFlow()
 
     private val _sceneUnitsPerMeter3D = MutableStateFlow(0.02f)
@@ -98,7 +101,10 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
 
     // Inspected Cell & Feature Selection
     private val _inspectedCell = MutableStateFlow(
-        repo.inspectAtUtm(198_200.0, 9_789_600.0)
+        repo.inspectAtUtm(
+            if (dataset.isHighland) 251_000.0 else 198_200.0,
+            if (dataset.isHighland) 9_853_500.0 else 9_789_600.0
+        )
     )
     val inspectedCell: StateFlow<C58InspectedCell> = _inspectedCell.asStateFlow()
 
@@ -157,7 +163,7 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
     private fun initializeData() {
         viewModelScope.launch {
             _extractionState.value = C58ExtractionUiState.Extracting(
-                stage = "Loading binary C58 ±1.5km corridor & Terrarium DEM pack...",
+                stage = "Loading binary ${dataset.routeCode} ±1.5km corridor & Terrarium DEM pack...",
                 progress = 0.25f
             )
             val binaryBundle = try {
@@ -171,13 +177,19 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
                 _baselineBundle.value = binaryBundle
                 _lakeLevelAslM.value = binaryBundle.metadata.lakeLevelAslM
                 _extractionState.value = C58ExtractionUiState.Ready(binaryBundle, isFromCache = true)
-                val defaultSec = if (binaryBundle.houses.any { it.sectorIndex == 1 }) 1 else (binaryBundle.metadata.extractedSectors.firstOrNull() ?: 1)
+                val defaultSec = if (dataset.isHighland) {
+                    0
+                } else if (binaryBundle.houses.any { it.sectorIndex == 1 }) {
+                    1
+                } else {
+                    binaryBundle.metadata.extractedSectors.firstOrNull() ?: 1
+                }
                 _selectedSector.value = defaultSec
                 fitSectorCamera(defaultSec, binaryBundle)
                 _inspectedCell.value = repo.inspectAtUtm(_viewCenterUtmE.value, _viewCenterUtmN.value)
             } else {
                 _extractionState.value = C58ExtractionUiState.Error(
-                    message = "Binary corridor pack missing (assets/terrain_grid/c58_corridor_3km.bin)",
+                    message = "Binary corridor pack missing (assets/${dataset.binaryAssetPath})",
                     cachedBundle = _baselineBundle.value
                 )
             }
@@ -260,7 +272,7 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setLakeLevel(newLevelM: Float) {
-        val clamped = newLevelM.coerceIn(590f, 645f)
+        val clamped = if (dataset.isHighland) newLevelM.coerceIn(1600f, 1950f) else newLevelM.coerceIn(590f, 645f)
         _lakeLevelAslM.value = clamped
         repo.syncLakeLevelToCpp(clamped, activeBundle().waterPolygons)
         _inspectedCell.value = repo.inspectAtUtm(_inspectedCell.value.utmEast, _inspectedCell.value.utmNorth)
@@ -314,8 +326,8 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
         refreshRasterOverlay()
     }
 
-    fun setZoomPreset(widthMeters: Float) {
-        if (widthMeters >= 55_000f) {
+    fun setZoomPreset(widthMeters: Float, fitFull: Boolean = false) {
+        if (fitFull || widthMeters >= 55_000f) {
             selectSector(0)
         } else {
             pinnedFitSector = null
@@ -495,7 +507,7 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
 
                 val cols = 96
                 val rows = (cols * _canvasAspect.value).roundToInt().coerceIn(48, 136)
-                val data = NativeEngineBridge.nativeSampleC58UtmRaster(minE, maxE, minN, maxN, cols, rows)
+                val data = NativeEngineBridge.nativeSampleC58UtmRaster(dataset.corridorId, minE, maxE, minN, maxN, cols, rows)
                 if (data.size >= cols * rows * 4) {
                     var minEl = Float.MAX_VALUE
                     var maxEl = -Float.MAX_VALUE
@@ -513,8 +525,9 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
                         }
                     }
                     if (!hasInside || minEl > maxEl) {
-                        minEl = 600f
-                        maxEl = 1800f
+                        val meta = activeBundle().metadata
+                        minEl = meta.elevMinM
+                        maxEl = meta.elevMaxM
                     }
                     _rasterOverlay.value = C58RasterOverlay(
                         minUtmE = minE,
@@ -567,7 +580,8 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
                         windowCells = 64,
                         contourInterval = 2.0f,
                         stepTerracing = 0f,
-                        verticalExaggeration = windowExag
+                        verticalExaggeration = windowExag,
+                        corridorId = dataset.corridorId
                     )
                 } else {
                     NativeEngineBridge.generateC58Sector3dMesh(
@@ -577,12 +591,13 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
                         resV = rv,
                         contourInterval = if (secIdx == 0) 25f else 10f,
                         stepTerracing = 0f,
-                        verticalExaggeration = sectorExag
+                        verticalExaggeration = sectorExag,
+                        corridorId = dataset.corridorId
                     )
                 }
 
                 val tr = if (mode == "SECTOR_RIBBON") {
-                    NativeEngineBridge.nativeGetC58Sector3dTransform(sStart, sEnd, ru, rv, sectorExag)
+                    NativeEngineBridge.nativeGetC58Sector3dTransform(dataset.corridorId, sStart, sEnd, ru, rv, sectorExag)
                 } else null
 
                 val trCenterE = tr?.getOrNull(0)?.takeIf { it.isFinite() } ?: cE
@@ -766,10 +781,14 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
                         road.isRoundabout -> symbolsOut.add(
                             TerrainRoadSymbol3D(mx, my + 0.12f, mz, dx / dLen, dz / dLen, "RND", RoadSymbolType3D.ROUNDABOUT_RING)
                         )
-                        road.ref.isNotBlank() || road.name.contains("Magadi Road", ignoreCase = true) || road.name.equals("C58", ignoreCase = true) -> symbolsOut.add(
+                        road.ref.isNotBlank() ||
+                            road.name.contains("Magadi Road", ignoreCase = true) ||
+                            road.name.contains("Langata Road", ignoreCase = true) ||
+                            road.name.contains("Lang'ata Road", ignoreCase = true) ||
+                            road.name.equals("C58", ignoreCase = true) -> symbolsOut.add(
                             TerrainRoadSymbol3D(
                                 mx, my + 0.15f, mz, dx / dLen, dz / dLen,
-                                road.ref.ifBlank { "C58" },
+                                road.ref.ifBlank { dataset.routeCode },
                                 RoadSymbolType3D.ROUTE_SHIELD
                             )
                         )
@@ -880,27 +899,27 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
 
     fun exportAndShareGeoJson(context: Context) {
         val bundle = activeBundleOrNull() ?: run {
-            Toast.makeText(context, "Extract Route C58 corridor data first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Load ${dataset.routeCode} corridor data first", Toast.LENGTH_SHORT).show()
             return
         }
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
-                val out = File(context.cacheDir, "route_c58_3km_corridor.geojson")
+                val out = File(context.cacheDir, "${dataset.exportPrefix}_3km_corridor.geojson")
                 out.writeText(repo.exportGeoJson(bundle).toString(2))
                 out
             }
-            shareFile(context, file, "application/geo+json", "Route C58 ±1.5km Corridor GeoJSON")
+            shareFile(context, file, "application/geo+json", "${bundle.metadata.routeName} GeoJSON")
         }
     }
 
     fun exportAndShareHousesCsv(context: Context) {
         val bundle = activeBundleOrNull() ?: run {
-            Toast.makeText(context, "Extract Route C58 corridor data first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Load ${dataset.routeCode} corridor data first", Toast.LENGTH_SHORT).show()
             return
         }
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
-                val out = File(context.cacheDir, "route_c58_houses_coords.csv")
+                val out = File(context.cacheDir, "${dataset.exportPrefix}_houses_coords.csv")
                 val sb = StringBuilder()
                 sb.appendLine("osm_id,name,building_type,amenity,levels,floor_height_m,height_m,shape_type,roof_type,roof_pitch_deg,roof_material,wall_type,window_type,window_wall_ratio,parent_compound,fence_type,fence_height_m,gate_type,gate_width_m,gate_lat,gate_lon,area_m2,elev_asl_m,sector,chainage_km,lateral_offset_m,corridor_side,lat,lon,utm37s_east,utm37s_north,grid_1m_easting_col,grid_1m_northing_row")
                 for (h in bundle.houses) {
@@ -916,7 +935,7 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
                 out.writeText(sb.toString())
                 out
             }
-            shareFile(context, file, "text/csv", "Route C58 Corridor House Coordinates CSV")
+            shareFile(context, file, "text/csv", "${bundle.metadata.routeName} House Coordinates CSV")
         }
     }
 
@@ -931,3 +950,6 @@ class C58CorridorViewModel(application: Application) : AndroidViewModel(applicat
         context.startActivity(Intent.createChooser(intent, title))
     }
 }
+
+class LangataRoadViewModel(application: Application) :
+    C58CorridorViewModel(application, CorridorDatasetId.LANGATA_NAIROBI)

@@ -218,3 +218,18 @@ data class Inspected1mCell(
     val isWater: Boolean = false
 )
 
+data class MombasaBlockSpec(
+    val id: String,
+    val code: String,
+    val label: String,
+    val areaName: String,
+    val assetPath: String,
+    val fileName: String,
+    val fileSizeMb: Float,
+    val widthM: Double,
+    val heightM: Double,
+    val buildingCount: Int,
+    val roadCount: Int,
+    val seaLevelM: Float
+)
+

@@ -40,12 +40,26 @@ enum class MagadiSubView(val label: String) {
     DATA_COORDS("DATA & COORDS")
 }
 
-class MagadiTownViewModel(application: Application) : AndroidViewModel(application) {
+open class MagadiTownViewModel(
+    application: Application,
+    val engineId: Int = 0,
+    val initialAssetPath: String = MagadiTownRepository.BINARY_ASSET_PATH,
+    val isMombasaMode: Boolean = false
+) : AndroidViewModel(application) {
 
-    private val repo = MagadiTownRepository(application.applicationContext)
+    constructor(application: Application) : this(
+        application = application,
+        engineId = 0,
+        initialAssetPath = MagadiTownRepository.BINARY_ASSET_PATH,
+        isMombasaMode = false
+    )
+
+    private val repo = MagadiTownRepository(application.applicationContext, engineId)
 
     private val _bounds = MutableStateFlow(repo.getNativeBounds())
     val bounds: StateFlow<MagadiTownBounds> = _bounds.asStateFlow()
+
+    private var activeAssetPath: String = initialAssetPath
 
     private val _extractionState = MutableStateFlow<MagadiExtractionUiState>(MagadiExtractionUiState.Idle)
     val extractionState: StateFlow<MagadiExtractionUiState> = _extractionState.asStateFlow()
@@ -53,14 +67,14 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
     private val _activeSubView = MutableStateFlow(MagadiSubView.MAP_2D)
     val activeSubView: StateFlow<MagadiSubView> = _activeSubView.asStateFlow()
 
-    // 2D Map Camera State (center & horizontal span in meters inside 3000m x 5000m domain)
-    private val _viewCenterXM = MutableStateFlow(1500f)
+    // 2D Map Camera State (center & horizontal span in meters inside dynamic domain)
+    private val _viewCenterXM = MutableStateFlow((_bounds.value.widthM * 0.5).toFloat())
     val viewCenterXM: StateFlow<Float> = _viewCenterXM.asStateFlow()
 
-    private val _viewCenterYM = MutableStateFlow(2500f)
+    private val _viewCenterYM = MutableStateFlow((_bounds.value.heightM * 0.5).toFloat())
     val viewCenterYM: StateFlow<Float> = _viewCenterYM.asStateFlow()
 
-    private val _viewWidthM = MutableStateFlow(3000f) // Clamped 12m (sub-1m zoom) .. 3600m (full 3x5km)
+    private val _viewWidthM = MutableStateFlow(_bounds.value.widthM.toFloat())
     val viewWidthM: StateFlow<Float> = _viewWidthM.asStateFlow()
 
     private val _canvasAspect = MutableStateFlow(1.0f) // height / width
@@ -75,14 +89,14 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
     val showBuildings = MutableStateFlow(true)
     val showPois = MutableStateFlow(true)
 
-    // Lake Level & Terrain Relief Controls
-    private val _lakeLevelAslM = MutableStateFlow(602.5f)
+    // Lake / Sea Level & Terrain Relief Controls
+    private val _lakeLevelAslM = MutableStateFlow(if (isMombasaMode) 0.2f else 602.5f)
     val lakeLevelAslM: StateFlow<Float> = _lakeLevelAslM.asStateFlow()
 
     private val _verticalExaggeration = MutableStateFlow(2.4f)
     val verticalExaggeration: StateFlow<Float> = _verticalExaggeration.asStateFlow()
 
-    private val _groundDatumAslM = MutableStateFlow(400.0f)
+    private val _groundDatumAslM = MutableStateFlow(if (isMombasaMode) -8.0f else 400.0f)
     val groundDatumAslM: StateFlow<Float> = _groundDatumAslM.asStateFlow()
 
     private val _sceneUnitsPerMeter3D = MutableStateFlow(0.12f * 2.4f)
@@ -93,7 +107,9 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
     val rasterOverlay: StateFlow<MagadiRasterOverlay?> = _rasterOverlay.asStateFlow()
 
     // Inspected 1m Cell + Selected Features
-    private val _inspectedCell = MutableStateFlow(repo.inspect1mCell(1500f, 2500f))
+    private val _inspectedCell = MutableStateFlow(
+        repo.inspect1mCell((_bounds.value.widthM * 0.5).toFloat(), (_bounds.value.heightM * 0.5).toFloat())
+    )
     val inspectedCell: StateFlow<Inspected1mCell> = _inspectedCell.asStateFlow()
 
     private val _selectedBuilding = MutableStateFlow<ExtractedBuilding?>(null)
@@ -144,14 +160,27 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
         initializeData()
     }
 
+    private fun domainWidthF(): Float = _bounds.value.widthM.toFloat().coerceAtLeast(100f)
+    private fun domainHeightF(): Float = _bounds.value.heightM.toFloat().coerceAtLeast(100f)
+    private fun maxZoomWidthF(): Float = max(domainWidthF(), domainHeightF()) * 1.15f
+
     private fun initializeData() {
         viewModelScope.launch {
+            val packLabel = if (isMombasaMode) "Mombasa County" else activeAssetPath.substringAfterLast('/')
             _extractionState.value = MagadiExtractionUiState.Extracting(
-                stage = "Loading binary GIS & Terrarium DEM pack (magadi_town_3x5km.bin)...",
+                stage = if (isMombasaMode) {
+                    "Loading & merging Mombasa County binary GIS packs..."
+                } else {
+                    "Loading binary GIS & Terrarium DEM pack ($packLabel)..."
+                },
                 progress = 0.25f
             )
             val binaryBundle = try {
-                repo.loadBinaryAssetBundle()
+                if (isMombasaMode) {
+                    repo.loadCombinedMombasaBundle()
+                } else {
+                    repo.loadBinaryAssetBundle(activeAssetPath)
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
@@ -160,11 +189,20 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
             if (binaryBundle != null) {
                 _bounds.value = binaryBundle.bounds
                 _lakeLevelAslM.value = binaryBundle.metadata.lakeLevelAslM
+                val bw = binaryBundle.bounds.widthM.toFloat().coerceAtLeast(100f)
+                val bh = binaryBundle.bounds.heightM.toFloat().coerceAtLeast(100f)
+                _viewCenterXM.value = bw * 0.5f
+                _viewCenterYM.value = bh * 0.5f
+                _viewWidthM.value = max(bw, bh)
                 _extractionState.value = MagadiExtractionUiState.Ready(binaryBundle, isFromCache = true)
                 _inspectedCell.value = repo.inspect1mCell(_viewCenterXM.value, _viewCenterYM.value)
             } else {
                 _extractionState.value = MagadiExtractionUiState.Error(
-                    message = "Binary GIS pack missing (assets/terrain_grid/magadi_town_3x5km.bin)"
+                    message = if (isMombasaMode) {
+                        "Mombasa County binary GIS packs missing"
+                    } else {
+                        "Binary GIS pack missing (assets/$activeAssetPath)"
+                    }
                 )
             }
             refreshRasterOverlay()
@@ -177,7 +215,8 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setLakeLevel(newLevelM: Float) {
-        val clamped = newLevelM.coerceIn(590f, 645f)
+        val isCoastal = isMombasaMode || _lakeLevelAslM.value < 100f
+        val clamped = if (isCoastal) newLevelM.coerceIn(-2f, 15f) else newLevelM.coerceIn(590f, 645f)
         _lakeLevelAslM.value = clamped
         val waterPolys = activeBundleOrNull()?.waterPolygons ?: emptyList()
         repo.syncLakeLevelToCpp(clamped, waterPolys)
@@ -211,9 +250,9 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
     fun pan2D(dxPx: Float, dyPx: Float, canvasWidthPx: Float) {
         if (canvasWidthPx <= 1f) return
         val metersPerPx = _viewWidthM.value / canvasWidthPx
-        val newX = (_viewCenterXM.value - dxPx * metersPerPx).coerceIn(0f, 3000f)
+        val newX = (_viewCenterXM.value - dxPx * metersPerPx).coerceIn(0f, domainWidthF())
         // Screen Y grows downward; metric Northing (yM) grows upward
-        val newY = (_viewCenterYM.value + dyPx * metersPerPx).coerceIn(0f, 5000f)
+        val newY = (_viewCenterYM.value + dyPx * metersPerPx).coerceIn(0f, domainHeightF())
         _viewCenterXM.value = newX
         _viewCenterYM.value = newY
         refreshRasterOverlay()
@@ -221,24 +260,28 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
 
     fun zoom2D(factor: Float) {
         if (factor <= 0f) return
-        val targetW = (_viewWidthM.value / factor).coerceIn(12f, 3600f)
+        val targetW = (_viewWidthM.value / factor).coerceIn(12f, maxZoomWidthF())
         _viewWidthM.value = targetW
         refreshRasterOverlay()
     }
 
     fun setZoomPreset(widthMeters: Float) {
-        _viewWidthM.value = widthMeters.coerceIn(12f, 3600f)
-        if (widthMeters >= 2800f) {
-            _viewCenterXM.value = 1500f
-            _viewCenterYM.value = 2500f
+        val bw = domainWidthF()
+        val bh = domainHeightF()
+        val fullFit = max(bw, bh)
+        val clamped = widthMeters.coerceIn(12f, maxZoomWidthF())
+        _viewWidthM.value = clamped
+        if (clamped >= min(bw, bh) * 0.90f || widthMeters >= fullFit * 0.85f) {
+            _viewCenterXM.value = bw * 0.5f
+            _viewCenterYM.value = bh * 0.5f
         }
         refreshRasterOverlay()
     }
 
     fun focusOnCoordinate(xM: Float, yM: Float, targetWidthM: Float = 64f, switchToMap: Boolean = true) {
-        _viewCenterXM.value = xM.coerceIn(0f, 3000f)
-        _viewCenterYM.value = yM.coerceIn(0f, 5000f)
-        _viewWidthM.value = targetWidthM.coerceIn(12f, 3600f)
+        _viewCenterXM.value = xM.coerceIn(0f, domainWidthF())
+        _viewCenterYM.value = yM.coerceIn(0f, domainHeightF())
+        _viewWidthM.value = targetWidthM.coerceIn(12f, maxZoomWidthF())
         _inspectedCell.value = repo.inspect1mCell(_viewCenterXM.value, _viewCenterYM.value)
         if (switchToMap && _activeSubView.value == MagadiSubView.DATA_COORDS) {
             _activeSubView.value = MagadiSubView.MAP_2D
@@ -260,8 +303,10 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
         val hM = wM * (canvasH / canvasW)
         val minX = _viewCenterXM.value - wM * 0.5f
         val maxY = _viewCenterYM.value + hM * 0.5f
-        val xM = (minX + (tapX / canvasW) * wM).coerceIn(0f, 3000f)
-        val yM = (maxY - (tapY / canvasH) * hM).coerceIn(0f, 5000f)
+        val bw = domainWidthF()
+        val bh = domainHeightF()
+        val xM = (minX + (tapX / canvasW) * wM).coerceIn(0f, bw)
+        val yM = (maxY - (tapY / canvasH) * hM).coerceIn(0f, bh)
 
         _inspectedCell.value = repo.inspect1mCell(xM, yM)
 
@@ -383,16 +428,18 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
         rasterJob = viewModelScope.launch(Dispatchers.Default) {
             if (!NativeEngineBridge.isLoaded()) return@launch
             try {
+                val bw = domainWidthF()
+                val bh = domainHeightF()
                 val wM = _viewWidthM.value
                 val hM = wM * _canvasAspect.value
-                val minX = (_viewCenterXM.value - wM * 0.5f).coerceIn(0f, 2999f)
-                val maxX = (_viewCenterXM.value + wM * 0.5f).coerceIn(minX + 1f, 3000f)
-                val minY = (_viewCenterYM.value - hM * 0.5f).coerceIn(0f, 4999f)
-                val maxY = (_viewCenterYM.value + hM * 0.5f).coerceIn(minY + 1f, 5000f)
+                val minX = (_viewCenterXM.value - wM * 0.5f).coerceIn(0f, max(1f, bw - 1f))
+                val maxX = (_viewCenterXM.value + wM * 0.5f).coerceIn(minX + 1f, bw)
+                val minY = (_viewCenterYM.value - hM * 0.5f).coerceIn(0f, max(1f, bh - 1f))
+                val maxY = (_viewCenterYM.value + hM * 0.5f).coerceIn(minY + 1f, bh)
 
                 val cols = 64
                 val rows = (cols * ((maxY - minY) / (maxX - minX))).roundToInt().coerceIn(32, 88)
-                val data = NativeEngineBridge.nativeSampleMagadiTownRaster(minX, maxX, minY, maxY, cols, rows)
+                val data = NativeEngineBridge.nativeSampleMagadiTownRaster(engineId, minX, maxX, minY, maxY, cols, rows)
                 if (data.size >= cols * rows * 3) {
                     var minE = Float.MAX_VALUE
                     var maxE = -Float.MAX_VALUE
@@ -404,8 +451,13 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     }
                     if (minE > maxE) {
-                        minE = 595f
-                        maxE = 750f
+                        if (isMombasaMode) {
+                            minE = -2f
+                            maxE = 60f
+                        } else {
+                            minE = 595f
+                            maxE = 750f
+                        }
                     }
                     _rasterOverlay.value = MagadiRasterOverlay(
                         minXM = minX,
@@ -434,13 +486,16 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
         mesh3dJob = viewModelScope.launch(Dispatchers.Default) {
             if (!NativeEngineBridge.isLoaded()) return@launch
             try {
+                val bw = domainWidthF()
+                val bh = domainHeightF()
                 val mode = _terrain3dMode.value
                 val cell = _inspectedCell.value
-                val cX = (overrideCenterX ?: cell.xM).coerceIn(32f, 2968f)
-                val cY = (overrideCenterY ?: cell.yM).coerceIn(32f, 4968f)
+                val cX = (overrideCenterX ?: cell.xM).coerceIn(32f, max(32f, bw - 32f))
+                val cY = (overrideCenterY ?: cell.yM).coerceIn(32f, max(32f, bh - 32f))
                 val vExag = _verticalExaggeration.value
                 val windowExag = (vExag * 0.70f).coerceIn(0.6f, 4.2f)
                 val overviewExag = vExag.coerceIn(0.8f, 5.5f)
+                val overviewResZ = (61f * (bh / bw)).roundToInt().coerceIn(45, 117)
 
                 val mesh = if (mode == "WINDOW_1M") {
                     NativeEngineBridge.generateMagadiTown1mWindowMesh(
@@ -449,22 +504,25 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
                         windowCells = 64,
                         contourInterval = 2.0f,
                         stepTerracing = 0f,
-                        verticalExaggeration = windowExag
+                        verticalExaggeration = windowExag,
+                        engineId = engineId
                     )
                 } else {
                     NativeEngineBridge.generateMagadiTownOverviewMesh(
                         resX = 61,
-                        resZ = 101,
-                        contourInterval = 10.0f,
+                        resZ = overviewResZ,
+                        contourInterval = if (isMombasaMode) 5.0f else 10.0f,
                         stepTerracing = 0f,
-                        verticalExaggeration = overviewExag
+                        verticalExaggeration = overviewExag,
+                        engineId = engineId
                     )
                 }
 
                 val unitsPerM = (if (mode == "WINDOW_1M") (56.0f / 64.0f) * windowExag else 0.12f * overviewExag)
                     .coerceAtLeast(0.001f)
-                val minRawElev = mesh.vertices.minOfOrNull { it.rawElevation }?.takeIf { it.isFinite() } ?: 595f
-                val datumAsl = if (mode == "WINDOW_1M") {
+                val fallbackMin = if (isMombasaMode) -2f else 595f
+                val minRawElev = mesh.vertices.minOfOrNull { it.rawElevation }?.takeIf { it.isFinite() } ?: fallbackMin
+                val datumAsl = if (mode == "WINDOW_1M" || minRawElev < 100f) {
                     floor(minRawElev - 10f)
                 } else {
                     min(420f, floor((minRawElev - 30f) / 10f) * 10f)
@@ -523,16 +581,19 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
     ): FeatureOverlays3D {
         if (bundle == null) return FeatureOverlays3D(emptyList(), emptyList(), emptyList(), emptyList())
 
+        val bw = bundle.bounds.widthM.toFloat().coerceAtLeast(100f)
+        val bh = bundle.bounds.heightM.toFloat().coerceAtLeast(100f)
+        val sceneDepth = (48.0f * (bh / bw)).coerceIn(24.0f, 120.0f)
         val isWindow = mode == "WINDOW_1M"
         val safeScaleY = scaleYPerM.coerceAtLeast(0.001f)
-        val scaleXZ = if (isWindow) (56.0f / 64.0f) else (48.0f / 3000.0f)
+        val scaleXZ = if (isWindow) (56.0f / 64.0f) else (48.0f / bw)
         val baseDatumElev = anchorRawElev - (anchorSceneY / safeScaleY)
 
         fun toSceneXZ(xM: Float, yM: Float): Pair<Float, Float> {
             return if (isWindow) {
                 ((xM - centerXM) / 64.0f) * 56.0f to ((yM - centerYM) / 64.0f) * 56.0f
             } else {
-                ((xM - 1500.0f) / 3000.0f) * 48.0f to ((yM - 2500.0f) / 5000.0f) * 80.0f
+                ((xM - bw * 0.5f) / bw) * 48.0f to ((yM - bh * 0.5f) / bh) * sceneDepth
             }
         }
 
@@ -543,20 +604,23 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
         val bridgesOut = ArrayList<TerrainBridge3D>()
         val halfWin = 33.5f
         for (road in bundle.roads) {
-            val isPrimary = road.highwayType in setOf("trunk", "primary", "secondary", "tertiary")
+            val isPrimary = road.highwayType in setOf("motorway", "trunk", "primary", "secondary", "tertiary")
             val isSel = road.osmId == selectedRoadId
+            if (!isWindow && bw > 8000f && !isSel && !isPrimary && !road.isBridge && road.lengthM < 140f) {
+                continue
+            }
             if (road.isBridge && road.nodes.size >= 2) {
                 val visible = if (isWindow) {
                     road.nodes.any { abs(it.xM - centerXM) <= halfWin && abs(it.yM - centerYM) <= halfWin }
                 } else {
-                    road.nodes.any { it.xM in -50f..3050f && it.yM in -50f..5050f }
+                    road.nodes.any { it.xM in -50f..(bw + 50f) && it.yM in -50f..(bh + 50f) }
                 }
                 if (visible) {
                     val bridgePtsXZ = road.nodes.map { n ->
-                        toSceneXZ(n.xM.coerceIn(0f, 3000f), n.yM.coerceIn(0f, 5000f))
+                        toSceneXZ(n.xM.coerceIn(0f, bw), n.yM.coerceIn(0f, bh))
                     }
                     val groundElevs = road.nodes.map { n ->
-                        repo.inspect1mCell(n.xM.coerceIn(0f, 3000f), n.yM.coerceIn(0f, 5000f)).elevM
+                        repo.inspect1mCell(n.xM.coerceIn(0f, bw), n.yM.coerceIn(0f, bh)).elevM
                     }
                     buildScaledTerrainBridge3D(
                         osmId = road.osmId,
@@ -586,14 +650,14 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
                         maxY < centerYM - halfWin || minY > centerYM + halfWin
                     ) continue
                 } else {
-                    if ((n0.xM < -50f && n1.xM < -50f) || (n0.xM > 3050f && n1.xM > 3050f) ||
-                        (n0.yM < -50f && n1.yM < -50f) || (n0.yM > 5050f && n1.yM > 5050f)
+                    if ((n0.xM < -50f && n1.xM < -50f) || (n0.xM > bw + 50f && n1.xM > bw + 50f) ||
+                        (n0.yM < -50f && n1.yM < -50f) || (n0.yM > bh + 50f && n1.yM > bh + 50f)
                     ) continue
                 }
-                val p0x = n0.xM.coerceIn(0f, 3000f)
-                val p0y = n0.yM.coerceIn(0f, 5000f)
-                val p1x = n1.xM.coerceIn(0f, 3000f)
-                val p1y = n1.yM.coerceIn(0f, 5000f)
+                val p0x = n0.xM.coerceIn(0f, bw)
+                val p0y = n0.yM.coerceIn(0f, bh)
+                val p1x = n1.xM.coerceIn(0f, bw)
+                val p1y = n1.yM.coerceIn(0f, bh)
                 val e0 = repo.inspect1mCell(p0x, p0y).elevM
                 val e1 = repo.inspect1mCell(p1x, p1y).elevM
                 val (sx0, sz0) = toSceneXZ(p0x, p0y)
@@ -650,7 +714,7 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
                 poi.category in setOf("crossing", "bus_stop", "traffic_signals", "turning_circle", "mini_roundabout") -> RoadSymbolType3D.CROSSING_SIGNAL
                 else -> null
             } ?: continue
-            val (sx, sz) = toSceneXZ(poi.coord.xM.coerceIn(0f, 3000f), poi.coord.yM.coerceIn(0f, 5000f))
+            val (sx, sz) = toSceneXZ(poi.coord.xM.coerceIn(0f, bw), poi.coord.yM.coerceIn(0f, bh))
             symbolsOut.add(TerrainRoadSymbol3D(sx, elevToSceneY(poi.elevM) + 0.25f, sz, label = poi.category.take(6).uppercase(), type = symType))
         }
 
@@ -662,7 +726,7 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
             }
         } else {
             extrudableBldgs
-                .filter { it.centroid.xM in 0f..3000f && it.centroid.yM in 0f..5000f }
+                .filter { it.centroid.xM in 0f..bw && it.centroid.yM in 0f..bh }
                 .sortedWith(
                     compareByDescending<ExtractedBuilding> { it.osmId == selectedBldgId }
                         .thenByDescending { it.amenity.isNotBlank() || (it.buildingType.isNotBlank() && it.buildingType !in setOf("yes", "house", "residential", "hut", "shed", "roof")) }
@@ -677,7 +741,7 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
             } else b.polygon
             if (poly.size < 3) continue
             val cornersXZ = poly.map { pt ->
-                toSceneXZ(pt.xM.coerceIn(0f, 3000f), pt.yM.coerceIn(0f, 5000f))
+                toSceneXZ(pt.xM.coerceIn(0f, bw), pt.yM.coerceIn(0f, bh))
             }
             val baseY = elevToSceneY(b.elevM)
             val heightUnits = if (isWindow) {
@@ -691,14 +755,14 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
                 } else b.fencePolygon
             } else emptyList()
             val fenceCornersXZ = fencePolyRaw.map { pt ->
-                toSceneXZ(pt.xM.coerceIn(0f, 3000f), pt.yM.coerceIn(0f, 5000f))
+                toSceneXZ(pt.xM.coerceIn(0f, bw), pt.yM.coerceIn(0f, bh))
             }
             val fenceHeightSceneY = if (b.hasFence && b.fenceHeightM > 0f) {
                 if (isWindow) b.fenceHeightM.coerceIn(0.8f, 4.0f) * scaleYPerM
                 else max(0.32f, b.fenceHeightM * 0.16f * min(2.0f, overviewExag * 0.65f))
             } else 0f
             val gatePosXZ = if (b.hasGate && b.gateCoord != null) {
-                toSceneXZ(b.gateCoord.xM.coerceIn(0f, 3000f), b.gateCoord.yM.coerceIn(0f, 5000f))
+                toSceneXZ(b.gateCoord.xM.coerceIn(0f, bw), b.gateCoord.yM.coerceIn(0f, bh))
             } else null
             val gateWidthScene = if (b.hasGate && b.gateWidthM > 0f) {
                 (b.gateWidthM * scaleXZ).coerceAtLeast(if (isWindow) 0.8f else 0.14f)
@@ -738,27 +802,31 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
 
     fun exportAndShareGeoJson(context: Context) {
         val bundle = activeBundleOrNull() ?: run {
-            Toast.makeText(context, "Extract Magadi Town data before exporting", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Load binary GIS data before exporting", Toast.LENGTH_SHORT).show()
             return
         }
+        val slug = if (isMombasaMode) "mombasa_county" else "magadi_town_3x5km_1m"
+        val title = bundle.metadata.placeName
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
-                val out = File(context.cacheDir, "magadi_town_3x5km_1m.geojson")
+                val out = File(context.cacheDir, "${slug}.geojson")
                 out.writeText(repo.exportGeoJson(bundle).toString(2))
                 out
             }
-            shareFile(context, file, "application/geo+json", "Magadi Town 3x5km 1m GeoJSON")
+            shareFile(context, file, "application/geo+json", "$title GeoJSON")
         }
     }
 
     fun exportAndShareBuildingsCsv(context: Context) {
         val bundle = activeBundleOrNull() ?: run {
-            Toast.makeText(context, "Extract Magadi Town data before exporting", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Load binary GIS data before exporting", Toast.LENGTH_SHORT).show()
             return
         }
+        val slug = if (isMombasaMode) "mombasa_county" else "magadi_town"
+        val title = bundle.metadata.placeName
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
-                val out = File(context.cacheDir, "magadi_town_buildings_coords.csv")
+                val out = File(context.cacheDir, "${slug}_buildings_coords.csv")
                 val sb = StringBuilder()
                 sb.appendLine("osm_id,name,building_type,amenity,levels,floor_height_m,height_m,shape_type,roof_type,roof_pitch_deg,roof_material,wall_type,window_type,window_wall_ratio,parent_compound,fence_type,fence_height_m,gate_type,gate_width_m,gate_lat,gate_lon,area_m2,elev_asl_m,lat,lon,utm37s_easting,utm37s_northing,grid_1m_col,grid_1m_row")
                 for (b in bundle.buildings) {
@@ -773,7 +841,7 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
                 out.writeText(sb.toString())
                 out
             }
-            shareFile(context, file, "text/csv", "Magadi Town Building Coordinates CSV")
+            shareFile(context, file, "text/csv", "$title Building Coordinates CSV")
         }
     }
 
@@ -788,3 +856,10 @@ class MagadiTownViewModel(application: Application) : AndroidViewModel(applicati
         context.startActivity(Intent.createChooser(intent, title))
     }
 }
+
+class MombasaBlocksViewModel(application: Application) : MagadiTownViewModel(
+    application = application,
+    engineId = 1,
+    initialAssetPath = "terrain_grid/mombasa_block_a.bin",
+    isMombasaMode = true
+)

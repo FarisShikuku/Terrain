@@ -67,6 +67,7 @@ fun C58CorridorMap2D(
     showPois: Boolean,
     lakeLevelAslM: Float,
     demSourceLabel: String,
+    routeCode: String = "C58",
     onPan: (dxPx: Float, dyPx: Float, canvasW: Float) -> Unit,
     onZoom: (factor: Float) -> Unit,
     onTapInspect: (tapX: Float, tapY: Float, canvasW: Float, canvasH: Float) -> Unit,
@@ -353,6 +354,8 @@ fun C58CorridorMap2D(
             fun toScreenX(utmE: Double): Float = ((utmE - minE) * pxPerMeter).toFloat()
             fun toScreenY(utmN: Double): Float = ((maxN - utmN) * pxPerMeter).toFloat()
 
+            val isHighland = bundle.metadata.elevMinM >= 750f
+
             // 1. Non-Box Masked Hypsometric + Hillshade + Bathymetric Raster (4 floats per pixel)
             if (showElevationRaster && raster != null && raster.cols >= 2 && raster.rows >= 2) {
                 val rCols = raster.cols
@@ -383,7 +386,7 @@ fun C58CorridorMap2D(
                                 c58BathymetricColor(waterDepth, hillshade)
                             } else {
                                 val t = ((elev - raster.minElevM) / eSpan).coerceIn(0f, 1f)
-                                c58HypsometricColor(elev, lakeLevelAslM, t, hillshade)
+                                c58HypsometricColor(elev, lakeLevelAslM, t, hillshade, isHighland)
                             }
                             drawRect(
                                 color = cellColor,
@@ -486,7 +489,7 @@ fun C58CorridorMap2D(
                     }
                     drawCorridorContours(raster, contourStep, ::toScreenX, ::toScreenY)
                 }
-                if (showWater) {
+                if (showWater && !isHighland) {
                     drawCorridorSingleLevel(raster, lakeLevelAslM, Color(0xFF00F0FF), 2.5f, ::toScreenX, ::toScreenY)
                 }
             }
@@ -1005,7 +1008,7 @@ fun C58CorridorMap2D(
                     Box(modifier = Modifier.size(9.dp, 7.dp).background(CyberCyan))
                     Text("L", fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = CyberCyan)
                     Box(modifier = Modifier.size(9.dp, 7.dp).background(Color(0xFFFFD54F)))
-                    Text("C58", fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFFFD54F))
+                    Text(routeCode, fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFFFD54F))
                     Box(modifier = Modifier.size(9.dp, 7.dp).background(LaserOrange))
                     Text("R", fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = LaserOrange)
                     Text("• $demSourceLabel", fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = TextSecondary)
@@ -1083,13 +1086,28 @@ private fun c58BathymetricColor(depthM: Float, hillshade: Float): Color {
     return Color(r, g, b)
 }
 
-private fun c58HypsometricColor(elevM: Float, lakeLevelAslM: Float, norm: Float, hillshade: Float): Color {
-    val (r, g, b) = when {
-        elevM <= lakeLevelAslM + 2.0f -> Triple(0.86f, 0.89f, 0.86f) // Trona crust
-        elevM < 850f -> Triple(0.60f, 0.55f, 0.36f)                   // Rift floor alkali scrub
-        elevM < 1250f -> Triple(0.45f, 0.49f, 0.27f)                  // Olorgesailie / Tinga savannah
-        elevM < 1600f -> Triple(0.58f, 0.43f, 0.28f)                  // Kwenia / Escarpment slope
-        else -> Triple(0.32f, 0.52f, 0.30f)                           // Highland forest & Bomas ridge
+private fun c58HypsometricColor(
+    elevM: Float,
+    lakeLevelAslM: Float,
+    norm: Float,
+    hillshade: Float,
+    isHighland: Boolean = false
+): Color {
+    val (r, g, b) = if (isHighland) {
+        when {
+            norm < 0.25f -> Triple(0.30f, 0.48f, 0.28f) // Valley & Nairobi National Park plains
+            norm < 0.55f -> Triple(0.45f, 0.49f, 0.27f) // Savannah / Lang'ata midslope
+            norm < 0.80f -> Triple(0.55f, 0.44f, 0.29f) // Suburban ochre / volcanic soil
+            else -> Triple(0.28f, 0.50f, 0.29f)         // Karen / Bomas upland forest canopy
+        }
+    } else {
+        when {
+            elevM <= lakeLevelAslM + 2.0f -> Triple(0.86f, 0.89f, 0.86f) // Trona crust
+            elevM < 850f -> Triple(0.60f, 0.55f, 0.36f)                   // Rift floor alkali scrub
+            elevM < 1250f -> Triple(0.45f, 0.49f, 0.27f)                  // Olorgesailie / Tinga savannah
+            elevM < 1600f -> Triple(0.58f, 0.43f, 0.28f)                  // Kwenia / Escarpment slope
+            else -> Triple(0.32f, 0.52f, 0.30f)                           // Highland forest & Bomas ridge
+        }
     }
     val mod = (0.72f + 0.32f * norm) * hillshade
     return Color(

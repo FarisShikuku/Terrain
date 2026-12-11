@@ -1210,10 +1210,17 @@ static jfloatArray packMagadiMeshVertices(JNIEnv* env, const MagadiSceneMesh& me
     return result;
 }
 
+JNIEXPORT void JNICALL
+Java_com_example_engine_NativeEngineBridge_nativeConfigureMagadiTownBounds(
+    JNIEnv* /* env */, jobject /* this */,
+    jint engineId, jdouble centerLat, jdouble centerLon, jdouble widthM, jdouble heightM) {
+    MagadiTownEngine::getInstance(engineId).configureDomainBounds(centerLat, centerLon, widthM, heightM);
+}
+
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGetMagadiTownBounds(
-    JNIEnv* env, jobject /* this */) {
-    MagadiTownGeoBounds b = MagadiTownEngine::getInstance().getGeoBounds();
+    JNIEnv* env, jobject /* this */, jint engineId) {
+    MagadiTownGeoBounds b = MagadiTownEngine::getInstance(engineId).getGeoBounds();
     jdouble buf[12] = {
         b.centerLat, b.centerLon,
         b.widthM, b.heightM,
@@ -1229,10 +1236,10 @@ Java_com_example_engine_NativeEngineBridge_nativeGetMagadiTownBounds(
 
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeMagadiTownLatLonToLocalAndUtm(
-    JNIEnv* env, jobject /* this */, jdouble lat, jdouble lon) {
+    JNIEnv* env, jobject /* this */, jint engineId, jdouble lat, jdouble lon) {
     float xM = 0.0f, yM = 0.0f;
     double utmE = 0.0, utmN = 0.0;
-    auto& eng = MagadiTownEngine::getInstance();
+    auto& eng = MagadiTownEngine::getInstance(engineId);
     eng.latLonToLocalMetric(lat, lon, xM, yM);
     eng.latLonToUtm37S(lat, lon, utmE, utmN);
     jdouble buf[4] = { static_cast<jdouble>(xM), static_cast<jdouble>(yM), utmE, utmN };
@@ -1243,18 +1250,18 @@ Java_com_example_engine_NativeEngineBridge_nativeMagadiTownLatLonToLocalAndUtm(
 
 JNIEXPORT void JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeSetMagadiTownDemGrid(
-    JNIEnv* env, jobject /* this */, jint cols, jint rows, jfloatArray elevationsM) {
+    JNIEnv* env, jobject /* this */, jint engineId, jint cols, jint rows, jfloatArray elevationsM) {
     if (!env || !elevationsM) return;
     jsize len = env->GetArrayLength(elevationsM);
     if (len <= 0) return;
     std::vector<float> buf(static_cast<size_t>(len));
     env->GetFloatArrayRegion(elevationsM, 0, len, buf.data());
-    MagadiTownEngine::getInstance().setDemControlGrid(cols, rows, buf);
+    MagadiTownEngine::getInstance(engineId).setDemControlGrid(cols, rows, buf);
 }
 
 JNIEXPORT void JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeSetMagadiTownFootprints(
-    JNIEnv* env, jobject /* this */, jfloatArray roadSegsPacked, jfloatArray buildingRectsPacked) {
+    JNIEnv* env, jobject /* this */, jint engineId, jfloatArray roadSegsPacked, jfloatArray buildingRectsPacked) {
     if (!env) return;
     jsize rLen = roadSegsPacked ? env->GetArrayLength(roadSegsPacked) : 0;
     std::vector<float> rBuf(static_cast<size_t>(std::max<jsize>(0, rLen)));
@@ -1278,12 +1285,12 @@ Java_com_example_engine_NativeEngineBridge_nativeSetMagadiTownFootprints(
         });
     }
 
-    MagadiTownEngine::getInstance().setFeatureFootprints(roads, bldgs);
+    MagadiTownEngine::getInstance(engineId).setFeatureFootprints(roads, bldgs);
 }
 
 JNIEXPORT void JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeSetMagadiTownLakeAndWater(
-    JNIEnv* env, jobject /* this */,
+    JNIEnv* env, jobject /* this */, jint engineId,
     jfloat lakeLevelAslM, jintArray polyMetaPacked, jfloatArray coordsXY) {
     if (!env) return;
     jsize metaLen = polyMetaPacked ? env->GetArrayLength(polyMetaPacked) : 0;
@@ -1319,14 +1326,14 @@ Java_com_example_engine_NativeEngineBridge_nativeSetMagadiTownLakeAndWater(
         offset += std::max(0, floatsNeeded);
     }
 
-    MagadiTownEngine::getInstance().setLakeAndWaterPolygons(lakeLevelAslM, polys);
+    MagadiTownEngine::getInstance(engineId).setLakeAndWaterPolygons(lakeLevelAslM, polys);
 }
 
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeSampleMagadiTownRaster(
-    JNIEnv* env, jobject /* this */,
+    JNIEnv* env, jobject /* this */, jint engineId,
     jfloat minXM, jfloat maxXM, jfloat minYM, jfloat maxYM, jint cols, jint rows) {
-    std::vector<float> raster = MagadiTownEngine::getInstance().sampleElevationRaster(
+    std::vector<float> raster = MagadiTownEngine::getInstance(engineId).sampleElevationRaster(
         minXM, maxXM, minYM, maxYM, cols, rows);
     jsize len = static_cast<jsize>(raster.size());
     jfloatArray res = env->NewFloatArray(len);
@@ -1336,8 +1343,8 @@ Java_com_example_engine_NativeEngineBridge_nativeSampleMagadiTownRaster(
 
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGetMagadiTownTelemetryAt(
-    JNIEnv* env, jobject /* this */, jfloat xM, jfloat yM) {
-    MagadiTownPointTelemetry t = MagadiTownEngine::getInstance().getTelemetryAt(xM, yM);
+    JNIEnv* env, jobject /* this */, jint engineId, jfloat xM, jfloat yM) {
+    MagadiTownPointTelemetry t = MagadiTownEngine::getInstance(engineId).getTelemetryAt(xM, yM);
     jdouble buf[12] = {
         static_cast<jdouble>(t.xM),
         static_cast<jdouble>(t.yM),
@@ -1359,18 +1366,18 @@ Java_com_example_engine_NativeEngineBridge_nativeGetMagadiTownTelemetryAt(
 
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGenerateMagadiTownOverviewVertices(
-    JNIEnv* env, jobject /* this */,
+    JNIEnv* env, jobject /* this */, jint engineId,
     jint resX, jint resZ, jfloat contourInterval, jfloat stepTerracing, jfloat verticalExaggeration) {
-    MagadiSceneMesh mesh = MagadiTownEngine::getInstance().generateOverview3x5Mesh(
+    MagadiSceneMesh mesh = MagadiTownEngine::getInstance(engineId).generateOverview3x5Mesh(
         resX, resZ, contourInterval, stepTerracing, verticalExaggeration);
     return packMagadiMeshVertices(env, mesh);
 }
 
 JNIEXPORT jintArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGenerateMagadiTownOverviewIndices(
-    JNIEnv* env, jobject /* this */,
+    JNIEnv* env, jobject /* this */, jint engineId,
     jint resX, jint resZ, jfloat contourInterval, jfloat stepTerracing, jfloat verticalExaggeration) {
-    MagadiSceneMesh mesh = MagadiTownEngine::getInstance().generateOverview3x5Mesh(
+    MagadiSceneMesh mesh = MagadiTownEngine::getInstance(engineId).generateOverview3x5Mesh(
         resX, resZ, contourInterval, stepTerracing, verticalExaggeration);
     jsize count = static_cast<jsize>(mesh.indices.size());
     jintArray res = env->NewIntArray(count);
@@ -1380,18 +1387,18 @@ Java_com_example_engine_NativeEngineBridge_nativeGenerateMagadiTownOverviewIndic
 
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGenerateMagadiTown1mWindowVertices(
-    JNIEnv* env, jobject /* this */,
+    JNIEnv* env, jobject /* this */, jint engineId,
     jfloat centerXM, jfloat centerYM, jint windowCells, jfloat contourInterval, jfloat stepTerracing, jfloat verticalExaggeration) {
-    MagadiSceneMesh mesh = MagadiTownEngine::getInstance().generateLocal1mWindowMesh(
+    MagadiSceneMesh mesh = MagadiTownEngine::getInstance(engineId).generateLocal1mWindowMesh(
         centerXM, centerYM, windowCells, contourInterval, stepTerracing, verticalExaggeration);
     return packMagadiMeshVertices(env, mesh);
 }
 
 JNIEXPORT jintArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGenerateMagadiTown1mWindowIndices(
-    JNIEnv* env, jobject /* this */,
+    JNIEnv* env, jobject /* this */, jint engineId,
     jfloat centerXM, jfloat centerYM, jint windowCells, jfloat contourInterval, jfloat stepTerracing, jfloat verticalExaggeration) {
-    MagadiSceneMesh mesh = MagadiTownEngine::getInstance().generateLocal1mWindowMesh(
+    MagadiSceneMesh mesh = MagadiTownEngine::getInstance(engineId).generateLocal1mWindowMesh(
         centerXM, centerYM, windowCells, contourInterval, stepTerracing, verticalExaggeration);
     jsize count = static_cast<jsize>(mesh.indices.size());
     jintArray res = env->NewIntArray(count);
@@ -1405,8 +1412,8 @@ Java_com_example_engine_NativeEngineBridge_nativeGenerateMagadiTown1mWindowIndic
 
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGetC58DefaultCenterlineLatLon(
-    JNIEnv* env, jobject /* this */) {
-    std::vector<double> coords = C58CorridorEngine::getInstance().getDefaultCenterlineLatLon();
+    JNIEnv* env, jobject /* this */, jint corridorId) {
+    std::vector<double> coords = C58CorridorEngine::getInstance(corridorId).getDefaultCenterlineLatLon();
     jsize len = static_cast<jsize>(coords.size());
     jdoubleArray res = env->NewDoubleArray(len);
     if (res && len > 0) env->SetDoubleArrayRegion(res, 0, len, coords.data());
@@ -1415,19 +1422,19 @@ Java_com_example_engine_NativeEngineBridge_nativeGetC58DefaultCenterlineLatLon(
 
 JNIEXPORT void JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeSetC58Centerline(
-    JNIEnv* env, jobject /* this */, jdoubleArray latLonPairs) {
+    JNIEnv* env, jobject /* this */, jint corridorId, jdoubleArray latLonPairs) {
     if (!env || !latLonPairs) return;
     jsize len = env->GetArrayLength(latLonPairs);
     if (len <= 0) return;
     std::vector<double> buf(static_cast<size_t>(len));
     env->GetDoubleArrayRegion(latLonPairs, 0, len, buf.data());
-    C58CorridorEngine::getInstance().setCenterline(buf);
+    C58CorridorEngine::getInstance(corridorId).setCenterline(buf);
 }
 
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGetC58Summary(
-    JNIEnv* env, jobject /* this */) {
-    C58CorridorSummary s = C58CorridorEngine::getInstance().getSummary();
+    JNIEnv* env, jobject /* this */, jint corridorId) {
+    C58CorridorSummary s = C58CorridorEngine::getInstance(corridorId).getSummary();
     jdouble buf[11] = {
         s.totalLengthM,
         static_cast<jdouble>(s.halfWidthM),
@@ -1448,8 +1455,8 @@ Java_com_example_engine_NativeEngineBridge_nativeGetC58Summary(
 
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGetC58CorridorRibbonUtm(
-    JNIEnv* env, jobject /* this */) {
-    std::vector<double> ribbon = C58CorridorEngine::getInstance().getCorridorRibbonUtm();
+    JNIEnv* env, jobject /* this */, jint corridorId) {
+    std::vector<double> ribbon = C58CorridorEngine::getInstance(corridorId).getCorridorRibbonUtm();
     jsize len = static_cast<jsize>(ribbon.size());
     jdoubleArray res = env->NewDoubleArray(len);
     if (res && len > 0) env->SetDoubleArrayRegion(res, 0, len, ribbon.data());
@@ -1458,8 +1465,8 @@ Java_com_example_engine_NativeEngineBridge_nativeGetC58CorridorRibbonUtm(
 
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeProjectLatLonToC58(
-    JNIEnv* env, jobject /* this */, jdouble lat, jdouble lon) {
-    C58ProjectionResult p = C58CorridorEngine::getInstance().projectLatLon(lat, lon);
+    JNIEnv* env, jobject /* this */, jint corridorId, jdouble lat, jdouble lon) {
+    C58ProjectionResult p = C58CorridorEngine::getInstance(corridorId).projectLatLon(lat, lon);
     jdouble buf[5] = {
         p.utmEast,
         p.utmNorth,
@@ -1474,9 +1481,9 @@ Java_com_example_engine_NativeEngineBridge_nativeProjectLatLonToC58(
 
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeC58UtmToLatLon(
-    JNIEnv* env, jobject /* this */, jdouble utmEast, jdouble utmNorth) {
+    JNIEnv* env, jobject /* this */, jint corridorId, jdouble utmEast, jdouble utmNorth) {
     double lat = 0.0, lon = 0.0;
-    C58CorridorEngine::getInstance().utm37SToLatLon(utmEast, utmNorth, lat, lon);
+    C58CorridorEngine::getInstance(corridorId).utm37SToLatLon(utmEast, utmNorth, lat, lon);
     jdouble buf[2] = { lat, lon };
     jdoubleArray res = env->NewDoubleArray(2);
     if (res) env->SetDoubleArrayRegion(res, 0, 2, buf);
@@ -1486,19 +1493,19 @@ Java_com_example_engine_NativeEngineBridge_nativeC58UtmToLatLon(
 JNIEXPORT void JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeSetC58DemGrid(
     JNIEnv* env, jobject /* this */,
-    jint uCols, jint vRows, jfloatArray elevationsM) {
+    jint corridorId, jint uCols, jint vRows, jfloatArray elevationsM) {
     if (!env || !elevationsM) return;
     jsize len = env->GetArrayLength(elevationsM);
     if (len <= 0) return;
     std::vector<float> buf(static_cast<size_t>(len));
     env->GetFloatArrayRegion(elevationsM, 0, len, buf.data());
-    C58CorridorEngine::getInstance().setDemControlGrid(uCols, vRows, buf);
+    C58CorridorEngine::getInstance(corridorId).setDemControlGrid(uCols, vRows, buf);
 }
 
 JNIEXPORT void JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeSetC58Footprints(
     JNIEnv* env, jobject /* this */,
-    jdoubleArray roadSegsUtm5, jdoubleArray buildingRectsUtm4) {
+    jint corridorId, jdoubleArray roadSegsUtm5, jdoubleArray buildingRectsUtm4) {
     if (!env) return;
     jsize rLen = roadSegsUtm5 ? env->GetArrayLength(roadSegsUtm5) : 0;
     std::vector<double> rBuf(static_cast<size_t>(std::max<jsize>(0, rLen)));
@@ -1508,13 +1515,13 @@ Java_com_example_engine_NativeEngineBridge_nativeSetC58Footprints(
     std::vector<double> bBuf(static_cast<size_t>(std::max<jsize>(0, bLen)));
     if (bLen > 0) env->GetDoubleArrayRegion(buildingRectsUtm4, 0, bLen, bBuf.data());
 
-    C58CorridorEngine::getInstance().setFeatureFootprintsUtm(rBuf, bBuf);
+    C58CorridorEngine::getInstance(corridorId).setFeatureFootprintsUtm(rBuf, bBuf);
 }
 
 JNIEXPORT void JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeSetC58LakeAndWater(
     JNIEnv* env, jobject /* this */,
-    jfloat lakeLevelAslM, jintArray polyMetaPacked, jdoubleArray coordsEN) {
+    jint corridorId, jfloat lakeLevelAslM, jintArray polyMetaPacked, jdoubleArray coordsEN) {
     if (!env) return;
     jsize metaLen = polyMetaPacked ? env->GetArrayLength(polyMetaPacked) : 0;
     std::vector<int> metaBuf(static_cast<size_t>(std::max<jsize>(0, metaLen)));
@@ -1527,14 +1534,14 @@ Java_com_example_engine_NativeEngineBridge_nativeSetC58LakeAndWater(
     std::vector<double> coordBuf(static_cast<size_t>(std::max<jsize>(0, cLen)));
     if (cLen > 0) env->GetDoubleArrayRegion(coordsEN, 0, cLen, coordBuf.data());
 
-    C58CorridorEngine::getInstance().setLakeAndWaterPolygonsUtm(lakeLevelAslM, metaBuf, coordBuf);
+    C58CorridorEngine::getInstance(corridorId).setLakeAndWaterPolygonsUtm(lakeLevelAslM, metaBuf, coordBuf);
 }
 
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeSampleC58UtmRaster(
     JNIEnv* env, jobject /* this */,
-    jdouble minUtmE, jdouble maxUtmE, jdouble minUtmN, jdouble maxUtmN, jint cols, jint rows) {
-    std::vector<float> raster = C58CorridorEngine::getInstance().sampleUtmRaster(
+    jint corridorId, jdouble minUtmE, jdouble maxUtmE, jdouble minUtmN, jdouble maxUtmN, jint cols, jint rows) {
+    std::vector<float> raster = C58CorridorEngine::getInstance(corridorId).sampleUtmRaster(
         minUtmE, maxUtmE, minUtmN, maxUtmN, cols, rows);
     jsize len = static_cast<jsize>(raster.size());
     jfloatArray res = env->NewFloatArray(len);
@@ -1544,8 +1551,8 @@ Java_com_example_engine_NativeEngineBridge_nativeSampleC58UtmRaster(
 
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGetC58TelemetryAtUtm(
-    JNIEnv* env, jobject /* this */, jdouble utmE, jdouble utmN) {
-    C58PointTelemetry t = C58CorridorEngine::getInstance().getTelemetryAtUtm(utmE, utmN);
+    JNIEnv* env, jobject /* this */, jint corridorId, jdouble utmE, jdouble utmN) {
+    C58PointTelemetry t = C58CorridorEngine::getInstance(corridorId).getTelemetryAtUtm(utmE, utmN);
     jdouble buf[11] = {
         t.lat,
         t.lon,
@@ -1567,8 +1574,8 @@ Java_com_example_engine_NativeEngineBridge_nativeGetC58TelemetryAtUtm(
 JNIEXPORT jdoubleArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGetC58Sector3dTransform(
     JNIEnv* env, jobject /* this */,
-    jdouble sectorStartM, jdouble sectorEndM, jint resU, jint resV, jfloat verticalExaggeration) {
-    C58Sector3dTransform tr = C58CorridorEngine::getInstance().getSector3dTransform(
+    jint corridorId, jdouble sectorStartM, jdouble sectorEndM, jint resU, jint resV, jfloat verticalExaggeration) {
+    C58Sector3dTransform tr = C58CorridorEngine::getInstance(corridorId).getSector3dTransform(
         sectorStartM, sectorEndM, resU, resV, verticalExaggeration);
     jdouble buf[5] = {
         tr.centerUtmE,
@@ -1585,9 +1592,9 @@ Java_com_example_engine_NativeEngineBridge_nativeGetC58Sector3dTransform(
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGenerateC58SectorVertices(
     JNIEnv* env, jobject /* this */,
-    jdouble sectorStartM, jdouble sectorEndM, jint resU, jint resV,
+    jint corridorId, jdouble sectorStartM, jdouble sectorEndM, jint resU, jint resV,
     jfloat contourInterval, jfloat stepTerracing, jfloat verticalExaggeration) {
-    MagadiSceneMesh mesh = C58CorridorEngine::getInstance().generateSector3dMesh(
+    MagadiSceneMesh mesh = C58CorridorEngine::getInstance(corridorId).generateSector3dMesh(
         sectorStartM, sectorEndM, resU, resV, contourInterval, stepTerracing, verticalExaggeration);
     return packMagadiMeshVertices(env, mesh);
 }
@@ -1595,9 +1602,9 @@ Java_com_example_engine_NativeEngineBridge_nativeGenerateC58SectorVertices(
 JNIEXPORT jintArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGenerateC58SectorIndices(
     JNIEnv* env, jobject /* this */,
-    jdouble sectorStartM, jdouble sectorEndM, jint resU, jint resV,
+    jint corridorId, jdouble sectorStartM, jdouble sectorEndM, jint resU, jint resV,
     jfloat contourInterval, jfloat stepTerracing, jfloat verticalExaggeration) {
-    MagadiSceneMesh mesh = C58CorridorEngine::getInstance().generateSector3dMesh(
+    MagadiSceneMesh mesh = C58CorridorEngine::getInstance(corridorId).generateSector3dMesh(
         sectorStartM, sectorEndM, resU, resV, contourInterval, stepTerracing, verticalExaggeration);
     jsize count = static_cast<jsize>(mesh.indices.size());
     jintArray res = env->NewIntArray(count);
@@ -1608,9 +1615,9 @@ Java_com_example_engine_NativeEngineBridge_nativeGenerateC58SectorIndices(
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGenerateC581mWindowVertices(
     JNIEnv* env, jobject /* this */,
-    jdouble centerUtmE, jdouble centerUtmN, jint windowCells,
+    jint corridorId, jdouble centerUtmE, jdouble centerUtmN, jint windowCells,
     jfloat contourInterval, jfloat stepTerracing, jfloat verticalExaggeration) {
-    MagadiSceneMesh mesh = C58CorridorEngine::getInstance().generateWindow1mMesh(
+    MagadiSceneMesh mesh = C58CorridorEngine::getInstance(corridorId).generateWindow1mMesh(
         centerUtmE, centerUtmN, windowCells, contourInterval, stepTerracing, verticalExaggeration);
     return packMagadiMeshVertices(env, mesh);
 }
@@ -1618,9 +1625,9 @@ Java_com_example_engine_NativeEngineBridge_nativeGenerateC581mWindowVertices(
 JNIEXPORT jintArray JNICALL
 Java_com_example_engine_NativeEngineBridge_nativeGenerateC581mWindowIndices(
     JNIEnv* env, jobject /* this */,
-    jdouble centerUtmE, jdouble centerUtmN, jint windowCells,
+    jint corridorId, jdouble centerUtmE, jdouble centerUtmN, jint windowCells,
     jfloat contourInterval, jfloat stepTerracing, jfloat verticalExaggeration) {
-    MagadiSceneMesh mesh = C58CorridorEngine::getInstance().generateWindow1mMesh(
+    MagadiSceneMesh mesh = C58CorridorEngine::getInstance(corridorId).generateWindow1mMesh(
         centerUtmE, centerUtmN, windowCells, contourInterval, stepTerracing, verticalExaggeration);
     jsize count = static_cast<jsize>(mesh.indices.size());
     jintArray res = env->NewIntArray(count);

@@ -88,8 +88,8 @@ fun ApexDrawerContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        TechPill(text = "BIN v2", color = NeonLime)
-                        TechPill(text = "MAGADI + C58", color = LaserOrange)
+                        TechPill(text = "BIN v3", color = NeonLime)
+                        TechPill(text = "4 BINARY DATASETS", color = LaserOrange)
                         TechPill(text = "TERRAIN C++", color = HologramBlue)
                     }
                 }
@@ -125,6 +125,28 @@ fun ApexDrawerContent(
                 isSelected = currentView == MainAppView.C58_CORRIDOR_3KM,
                 testTag = "drawer_item_c58_corridor_3km",
                 onClick = { onSelectView(MainAppView.C58_CORRIDOR_3KM) }
+            )
+
+            DrawerItemCard(
+                title = "Lang'ata Road ±1.5km Map",
+                subtitle = "Nairobi Non-Box 3km Ribbon • ~9.5m DEM",
+                emoji = "🛣️",
+                badge = "Lang'ata ±1.5km",
+                badgeColor = NeonLime,
+                isSelected = currentView == MainAppView.LANGATA_CORRIDOR_3KM,
+                testTag = "drawer_item_langata_corridor_3km",
+                onClick = { onSelectView(MainAppView.LANGATA_CORRIDOR_3KM) }
+            )
+
+            DrawerItemCard(
+                title = "Mombasa County (1m)",
+                subtitle = "Combined Coastal OSM, Roads & DEM",
+                emoji = "🏝️",
+                badge = "Mombasa",
+                badgeColor = CyberCyan,
+                isSelected = currentView == MainAppView.MOMBASA_BLOCKS,
+                testTag = "drawer_item_mombasa_blocks",
+                onClick = { onSelectView(MainAppView.MOMBASA_BLOCKS) }
             )
 
             DrawerItemCard(
@@ -179,7 +201,7 @@ fun ApexDrawerContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Binary Datasets Ready • Magadi & C58",
+                        text = "Binary Datasets Ready • Magadi, C58, Lang'ata & Mombasa",
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         color = TextSecondary

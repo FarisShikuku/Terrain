@@ -3,6 +3,8 @@ package com.example.repository
 import android.content.Context
 import com.example.engine.NativeEngineBridge
 import com.example.model.*
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -12,23 +14,29 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
 
-class MagadiTownRepository(private val context: Context) {
+class MagadiTownRepository(
+    private val context: Context,
+    val engineId: Int = 0
+) {
+
+    @Volatile
+    private var cachedBounds: MagadiTownBounds = defaultBounds(engineId)
 
     fun getNativeBounds(): MagadiTownBounds {
         if (NativeEngineBridge.isLoaded()) {
-            val raw = NativeEngineBridge.nativeGetMagadiTownBounds()
+            val raw = NativeEngineBridge.nativeGetMagadiTownBounds(engineId)
             if (raw.size >= 12) {
                 val widthM = raw[2]
                 val heightM = raw[3]
-                return MagadiTownBounds(
+                val parsed = MagadiTownBounds(
                     centerLat = raw[0],
                     centerLon = raw[1],
                     widthM = widthM,
                     heightM = heightM,
                     areaKm2 = (widthM * heightM) / 1_000_000.0,
                     gridResolutionM = 1.0,
-                    gridCols = widthM.roundToInt(),
-                    gridRows = heightM.roundToInt(),
+                    gridCols = widthM.roundToInt().coerceAtLeast(100),
+                    gridRows = heightM.roundToInt().coerceAtLeast(100),
                     totalGridCells = widthM.roundToLong() * heightM.roundToLong(),
                     minLat = raw[4],
                     maxLat = raw[5],
@@ -37,20 +45,25 @@ class MagadiTownRepository(private val context: Context) {
                     originUtmEast = raw[10],
                     originUtmNorth = raw[11]
                 )
+                cachedBounds = parsed
+                return parsed
             }
         }
-        return defaultBounds()
+        return cachedBounds
     }
 
     fun inspect1mCell(xM: Float, yM: Float): Inspected1mCell {
+        val b = cachedBounds
+        val maxCol = (b.gridCols - 1).coerceAtLeast(0)
+        val maxRow = (b.gridRows - 1).coerceAtLeast(0)
         if (NativeEngineBridge.isLoaded()) {
-            val raw = NativeEngineBridge.nativeGetMagadiTownTelemetryAt(xM, yM)
+            val raw = NativeEngineBridge.nativeGetMagadiTownTelemetryAt(engineId, xM, yM)
             if (raw.size >= 12) {
                 return Inspected1mCell(
                     xM = raw[0].toFloat(),
                     yM = raw[1].toFloat(),
-                    cellCol = raw[2].toInt().coerceIn(0, 2999),
-                    cellRow = raw[3].toInt().coerceIn(0, 4999),
+                    cellCol = raw[2].toInt().coerceIn(0, maxCol),
+                    cellRow = raw[3].toInt().coerceIn(0, maxRow),
                     lat = raw[4],
                     lon = raw[5],
                     utmEast = raw[6],
@@ -62,16 +75,17 @@ class MagadiTownRepository(private val context: Context) {
                 )
             }
         }
-        val b = getNativeBounds()
-        val cx = xM.coerceIn(0f, b.widthM.toFloat())
-        val cy = yM.coerceIn(0f, b.heightM.toFloat())
-        val col = cx.toInt().coerceIn(0, (b.gridCols - 1).coerceAtLeast(0))
-        val row = cy.toInt().coerceIn(0, (b.gridRows - 1).coerceAtLeast(0))
-        val lat = b.minLat + (cy / b.heightM) * (b.maxLat - b.minLat)
-        val lon = b.minLon + (cx / b.widthM) * (b.maxLon - b.minLon)
+        val nb = getNativeBounds()
+        val cx = xM.coerceIn(0f, nb.widthM.toFloat())
+        val cy = yM.coerceIn(0f, nb.heightM.toFloat())
+        val col = cx.toInt().coerceIn(0, (nb.gridCols - 1).coerceAtLeast(0))
+        val row = cy.toInt().coerceIn(0, (nb.gridRows - 1).coerceAtLeast(0))
+        val lat = nb.minLat + (cy / nb.heightM) * (nb.maxLat - nb.minLat)
+        val lon = nb.minLon + (cx / nb.widthM) * (nb.maxLon - nb.minLon)
         val (utmE, utmN) = latLonToUtm37S(lat, lon)
-        val elev = NativeEngineBridge.getMagadiElevation(cx, cy, 10f, 0f)
-        val waterDepth = if (elev <= 602.5f) (602.5f - elev).coerceAtLeast(0.1f) else 0f
+        val datumWater = if (engineId == 1) 0.2f else 602.5f
+        val elev = if (engineId == 1) 8.0f else NativeEngineBridge.getMagadiElevation(cx, cy, 10f, 0f)
+        val waterDepth = if (elev <= datumWater) (datumWater - elev).coerceAtLeast(0.1f) else 0f
         return Inspected1mCell(
             xM = cx,
             yM = cy,
@@ -84,13 +98,15 @@ class MagadiTownRepository(private val context: Context) {
             elevM = elev,
             slopeDeg = 3.5f,
             waterDepthM = waterDepth,
-            isWater = elev <= 602.5f
+            isWater = elev <= datumWater
         )
     }
 
     fun convertLatLonToCoord(lat: Double, lon: Double, bounds: MagadiTownBounds): MagadiGeoCoord {
+        val maxCol = (bounds.gridCols - 1).coerceAtLeast(0)
+        val maxRow = (bounds.gridRows - 1).coerceAtLeast(0)
         if (NativeEngineBridge.isLoaded()) {
-            val raw = NativeEngineBridge.nativeMagadiTownLatLonToLocalAndUtm(lat, lon)
+            val raw = NativeEngineBridge.nativeMagadiTownLatLonToLocalAndUtm(engineId, lat, lon)
             if (raw.size >= 4) {
                 val xM = raw[0].toFloat()
                 val yM = raw[1].toFloat()
@@ -101,8 +117,8 @@ class MagadiTownRepository(private val context: Context) {
                     yM = yM,
                     utmEast = raw[2],
                     utmNorth = raw[3],
-                    cellCol = xM.toInt().coerceIn(0, 2999),
-                    cellRow = yM.toInt().coerceIn(0, 4999)
+                    cellCol = xM.toInt().coerceIn(0, maxCol),
+                    cellRow = yM.toInt().coerceIn(0, maxRow)
                 )
             }
         }
@@ -118,8 +134,8 @@ class MagadiTownRepository(private val context: Context) {
             yM = yM,
             utmEast = utmE,
             utmNorth = utmN,
-            cellCol = xM.toInt().coerceIn(0, 2999),
-            cellRow = yM.toInt().coerceIn(0, 4999)
+            cellCol = xM.toInt().coerceIn(0, maxCol),
+            cellRow = yM.toInt().coerceIn(0, maxRow)
         )
     }
 
@@ -137,20 +153,55 @@ class MagadiTownRepository(private val context: Context) {
             }
         }
         NativeEngineBridge.nativeSetMagadiTownLakeAndWater(
+            engineId = engineId,
             lakeLevelAslM = lakeLevelAslM,
             polyMetaPacked = metaList.toIntArray(),
             coordsXY = coordList.toFloatArray()
         )
     }
 
-    suspend fun loadBinaryAssetBundle(): MagadiTownBundle? = withContext(Dispatchers.IO) {
+    suspend fun loadMombasaBlocksManifest(): List<MombasaBlockSpec> = withContext(Dispatchers.IO) {
+        try {
+            val jsonStr = context.assets.open(MOMBASA_MANIFEST_PATH).bufferedReader().use { it.readText() }
+            parseMombasaManifestJson(jsonStr)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun loadCombinedMombasaBundle(): MagadiTownBundle? = withContext(Dispatchers.IO) {
+        val manifest = loadMombasaBlocksManifest()
+        if (manifest.isEmpty()) return@withContext null
+
+        val bundles = ArrayList<MagadiTownBundle>(manifest.size)
+        for (blk in manifest) {
+            val bytes = try {
+                context.assets.open(blk.assetPath).use { it.readBytes() }
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+            try {
+                bundles.add(parseBinaryBytes(bytes))
+            } catch (_: Throwable) {
+            }
+        }
+        if (bundles.isEmpty()) return@withContext null
+
+        val combined = mergeBundlesUnified(bundles, placeName = "Mombasa County, Kenya")
+        cachedBounds = combined.bounds
+        syncBundleToCpp(combined, ByteArray(0))
+        combined
+    }
+
+    suspend fun loadBinaryAssetBundle(assetPath: String = BINARY_ASSET_PATH): MagadiTownBundle? = withContext(Dispatchers.IO) {
         val bytes = try {
-            context.assets.open(BINARY_ASSET_PATH).use { it.readBytes() }
+            context.assets.open(assetPath).use { it.readBytes() }
         } catch (_: Throwable) {
             null
         } ?: return@withContext null
 
         val bundle = parseBinaryBytes(bytes)
+        cachedBounds = bundle.bounds
         syncBundleToCpp(bundle, bytes)
         bundle
     }
@@ -159,8 +210,15 @@ class MagadiTownRepository(private val context: Context) {
 
     private fun syncBundleToCpp(bundle: MagadiTownBundle, rawBytes: ByteArray) {
         if (!NativeEngineBridge.isLoaded()) return
+        NativeEngineBridge.nativeConfigureMagadiTownBounds(
+            engineId = engineId,
+            centerLat = bundle.bounds.centerLat,
+            centerLon = bundle.bounds.centerLon,
+            widthM = bundle.bounds.widthM,
+            heightM = bundle.bounds.heightM
+        )
         bundle.demGrid?.let { dem ->
-            NativeEngineBridge.nativeSetMagadiTownDemGrid(dem.cols, dem.rows, dem.elevationsM)
+            NativeEngineBridge.nativeSetMagadiTownDemGrid(engineId, dem.cols, dem.rows, dem.elevationsM)
         }
         val roadSegs = ArrayList<Float>(bundle.roads.size * 10)
         for (road in bundle.roads) {
@@ -193,9 +251,11 @@ class MagadiTownRepository(private val context: Context) {
             bldgRects.add(maxX)
             bldgRects.add(maxY)
         }
-        NativeEngineBridge.nativeSetMagadiTownFootprints(roadSegs.toFloatArray(), bldgRects.toFloatArray())
+        NativeEngineBridge.nativeSetMagadiTownFootprints(engineId, roadSegs.toFloatArray(), bldgRects.toFloatArray())
         syncLakeLevelToCpp(bundle.metadata.lakeLevelAslM, bundle.waterPolygons)
-        NativeEngineBridge.nativeParseBuildingsFromBinary(rawBytes, false)
+        if (engineId == 0) {
+            NativeEngineBridge.nativeParseBuildingsFromBinary(rawBytes, false)
+        }
     }
 
     fun exportGeoJson(bundle: MagadiTownBundle): JSONObject {
@@ -358,6 +418,7 @@ class MagadiTownRepository(private val context: Context) {
 
     companion object {
         const val BINARY_ASSET_PATH = "terrain_grid/magadi_town_3x5km.bin"
+        const val MOMBASA_MANIFEST_PATH = "terrain_grid/mombasa_blocks_manifest.json"
 
         private const val WGS84_A = 6378137.0
         private const val WGS84_F = 1.0 / 298.257223563
@@ -366,11 +427,36 @@ class MagadiTownRepository(private val context: Context) {
         private const val UTM_K0 = 0.9996
         private val UTM_LON0_RAD = Math.toRadians(39.0)
 
-        fun defaultBounds(): MagadiTownBounds {
-            val centerLat = -1.9012
-            val centerLon = 36.2870
+        fun parseMombasaManifestJson(jsonStr: String): List<MombasaBlockSpec> {
+            val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+            val adapter = Moshi.Builder().build().adapter<Map<String, Any>>(mapType)
+            val root = adapter.fromJson(jsonStr) ?: return emptyList()
+            val rawBlocks = root["blocks"] as? List<*> ?: return emptyList()
+            return rawBlocks.mapNotNull { item ->
+                val obj = item as? Map<*, *> ?: return@mapNotNull null
+                val label = obj["label"]?.toString() ?: return@mapNotNull null
+                MombasaBlockSpec(
+                    id = obj["id"]?.toString() ?: return@mapNotNull null,
+                    code = obj["code"]?.toString() ?: return@mapNotNull null,
+                    label = label,
+                    areaName = obj["area_name"]?.toString()?.ifBlank { label } ?: label,
+                    assetPath = obj["asset_path"]?.toString() ?: return@mapNotNull null,
+                    fileName = obj["file_name"]?.toString() ?: return@mapNotNull null,
+                    fileSizeMb = (obj["file_size_mb"] as? Number)?.toFloat() ?: 0f,
+                    widthM = (obj["width_m"] as? Number)?.toDouble() ?: 3000.0,
+                    heightM = (obj["height_m"] as? Number)?.toDouble() ?: 3000.0,
+                    buildingCount = (obj["building_count"] as? Number)?.toInt() ?: 0,
+                    roadCount = (obj["road_count"] as? Number)?.toInt() ?: 0,
+                    seaLevelM = (obj["sea_level_m"] as? Number)?.toFloat() ?: 0.2f
+                )
+            }
+        }
+
+        fun defaultBounds(engineId: Int = 0): MagadiTownBounds {
+            val centerLat = if (engineId == 1) -4.0435 else -1.9012
+            val centerLon = if (engineId == 1) 39.6682 else 36.2870
             val widthM = 3000.0
-            val heightM = 5000.0
+            val heightM = if (engineId == 1) 3234.0 else 5000.0
             val mPerDegLat = 110574.0
             val mPerDegLon = 111320.0 * cos(Math.toRadians(centerLat))
             val halfLat = (heightM * 0.5) / mPerDegLat
@@ -380,16 +466,18 @@ class MagadiTownRepository(private val context: Context) {
             val minLon = centerLon - halfLon
             val maxLon = centerLon + halfLon
             val (origE, origN) = latLonToUtm37S(minLat, minLon)
+            val cols = widthM.roundToInt()
+            val rows = heightM.roundToInt()
             return MagadiTownBounds(
                 centerLat = centerLat,
                 centerLon = centerLon,
                 widthM = widthM,
                 heightM = heightM,
-                areaKm2 = 15.0,
+                areaKm2 = (widthM * heightM) / 1_000_000.0,
                 gridResolutionM = 1.0,
-                gridCols = 3000,
-                gridRows = 5000,
-                totalGridCells = 15_000_000L,
+                gridCols = cols,
+                gridRows = rows,
+                totalGridCells = cols.toLong() * rows.toLong(),
                 minLat = minLat,
                 maxLat = maxLat,
                 minLon = minLon,
@@ -525,6 +613,8 @@ class MagadiTownRepository(private val context: Context) {
 
             val latSpan = maxLat - minLat
             val lonSpan = maxLon - minLon
+            val maxCol = (bounds.gridCols - 1).coerceAtLeast(0)
+            val maxRow = (bounds.gridRows - 1).coerceAtLeast(0)
             fun coordFromLocal(xM: Float, yM: Float): MagadiGeoCoord {
                 val lat = minLat + (yM / heightM) * latSpan
                 val lon = minLon + (xM / widthM) * lonSpan
@@ -536,8 +626,8 @@ class MagadiTownRepository(private val context: Context) {
                     yM = yM,
                     utmEast = ue,
                     utmNorth = un,
-                    cellCol = xM.toInt().coerceIn(0, 2999),
-                    cellRow = yM.toInt().coerceIn(0, 4999)
+                    cellCol = xM.toInt().coerceIn(0, maxCol),
+                    cellRow = yM.toInt().coerceIn(0, maxRow)
                 )
             }
 
@@ -807,6 +897,236 @@ class MagadiTownRepository(private val context: Context) {
                 pois = pois,
                 waterPolygons = waters,
                 waterways = waterways
+            )
+        }
+
+        fun mergeBundlesUnified(
+            bundles: List<MagadiTownBundle>,
+            placeName: String = "Mombasa County, Kenya"
+        ): MagadiTownBundle {
+            require(bundles.isNotEmpty()) { "Cannot merge empty bundle list" }
+            if (bundles.size == 1) return bundles.first()
+
+            val minLat = bundles.minOf { it.bounds.minLat }
+            val maxLat = bundles.maxOf { it.bounds.maxLat }
+            val minLon = bundles.minOf { it.bounds.minLon }
+            val maxLon = bundles.maxOf { it.bounds.maxLon }
+            val centerLat = (minLat + maxLat) * 0.5
+            val centerLon = (minLon + maxLon) * 0.5
+
+            val mPerLat = 110574.0
+            val mPerLon = 111320.0 * cos(Math.toRadians(centerLat))
+            val widthM = ((maxLon - minLon) * mPerLon).coerceAtLeast(100.0)
+            val heightM = ((maxLat - minLat) * mPerLat).coerceAtLeast(100.0)
+            val (origE, origN) = latLonToUtm37S(minLat, minLon)
+            val cols = widthM.roundToInt().coerceAtLeast(100)
+            val rows = heightM.roundToInt().coerceAtLeast(100)
+
+            val unifiedBounds = MagadiTownBounds(
+                centerLat = centerLat,
+                centerLon = centerLon,
+                widthM = widthM,
+                heightM = heightM,
+                areaKm2 = (widthM * heightM) / 1_000_000.0,
+                gridResolutionM = 1.0,
+                gridCols = cols,
+                gridRows = rows,
+                totalGridCells = cols.toLong() * rows.toLong(),
+                minLat = minLat,
+                maxLat = maxLat,
+                minLon = minLon,
+                maxLon = maxLon,
+                originUtmEast = origE,
+                originUtmNorth = origN
+            )
+
+            val maxCol = (cols - 1).coerceAtLeast(0)
+            val maxRow = (rows - 1).coerceAtLeast(0)
+            fun remapCoord(pt: MagadiGeoCoord): MagadiGeoCoord {
+                val xM = ((pt.lon - minLon) * mPerLon).toFloat()
+                val yM = ((pt.lat - minLat) * mPerLat).toFloat()
+                return pt.copy(
+                    xM = xM,
+                    yM = yM,
+                    cellCol = xM.toInt().coerceIn(0, maxCol),
+                    cellRow = yM.toInt().coerceIn(0, maxRow)
+                )
+            }
+
+            fun sampleDemBilinear(grid: DemControlGrid, b: MagadiTownBounds, lat: Double, lon: Double): Float {
+                if (grid.cols < 2 || grid.rows < 2 || grid.elevationsM.size < grid.cols * grid.rows) {
+                    return grid.meanElevM
+                }
+                val u = (((lon - b.minLon) / (b.maxLon - b.minLon).coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)) * (grid.cols - 1)
+                val v = (((lat - b.minLat) / (b.maxLat - b.minLat).coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)) * (grid.rows - 1)
+                val c0 = floor(u).toInt().coerceIn(0, grid.cols - 1)
+                val r0 = floor(v).toInt().coerceIn(0, grid.rows - 1)
+                val c1 = (c0 + 1).coerceAtMost(grid.cols - 1)
+                val r1 = (r0 + 1).coerceAtMost(grid.rows - 1)
+                val fc = (u - c0).toFloat()
+                val fr = (v - r0).toFloat()
+                val e00 = grid.elevationsM[r0 * grid.cols + c0]
+                val e10 = grid.elevationsM[r0 * grid.cols + c1]
+                val e01 = grid.elevationsM[r1 * grid.cols + c0]
+                val e11 = grid.elevationsM[r1 * grid.cols + c1]
+                val e0 = e00 + (e10 - e00) * fc
+                val e1 = e01 + (e11 - e01) * fc
+                return e0 + (e1 - e0) * fr
+            }
+
+            val demCols = 220
+            val demRows = 240
+            val demElevs = FloatArray(demCols * demRows)
+            var demMin = Float.MAX_VALUE
+            var demMax = -Float.MAX_VALUE
+            var demSum = 0.0
+            val withDem = bundles.filter { it.demGrid != null }
+            for (r in 0 until demRows) {
+                val lat = minLat + (r.toDouble() / (demRows - 1)) * (maxLat - minLat)
+                for (c in 0 until demCols) {
+                    val lon = minLon + (c.toDouble() / (demCols - 1)) * (maxLon - minLon)
+                    val host = withDem.firstOrNull {
+                        lat >= it.bounds.minLat - 1e-6 && lat <= it.bounds.maxLat + 1e-6 &&
+                            lon >= it.bounds.minLon - 1e-6 && lon <= it.bounds.maxLon + 1e-6
+                    } ?: withDem.minByOrNull {
+                        val dLat = it.bounds.centerLat - lat
+                        val dLon = it.bounds.centerLon - lon
+                        dLat * dLat + dLon * dLon
+                    }
+                    val e = if (host?.demGrid != null) {
+                        sampleDemBilinear(host.demGrid, host.bounds, lat, lon)
+                    } else {
+                        bundles.first().metadata.lakeLevelAslM + 5f
+                    }
+                    demElevs[r * demCols + c] = e
+                    if (e < demMin) demMin = e
+                    if (e > demMax) demMax = e
+                    demSum += e
+                }
+            }
+            if (demMin > demMax) {
+                demMin = bundles.minOf { it.metadata.elevMinM }
+                demMax = bundles.maxOf { it.metadata.elevMaxM }
+            }
+            val demMean = (demSum / (demCols * demRows)).toFloat()
+            val unifiedDemGrid = DemControlGrid(
+                source = withDem.firstOrNull()?.demGrid?.source ?: "Terrarium DEM (~80m unified)",
+                nativeResolutionM = max(widthM / demCols, heightM / demRows).toFloat(),
+                cols = demCols,
+                rows = demRows,
+                elevationsM = demElevs,
+                minElevM = demMin,
+                maxElevM = demMax,
+                meanElevM = demMean
+            )
+
+            val totalBldgsEst = bundles.sumOf { it.buildings.size }
+            val totalRoadsEst = bundles.sumOf { it.roads.size }
+            val totalPoisEst = bundles.sumOf { it.pois.size }
+
+            val mergedBuildings = ArrayList<ExtractedBuilding>(totalBldgsEst)
+            val seenBldgIds = HashSet<Long>(totalBldgsEst)
+            var totalBldgArea = 0.0
+            for (b in bundles) {
+                for (bldg in b.buildings) {
+                    if (bldg.osmId != 0L && !seenBldgIds.add(bldg.osmId)) continue
+                    totalBldgArea += bldg.footprintAreaM2
+                    mergedBuildings.add(
+                        bldg.copy(
+                            centroid = remapCoord(bldg.centroid),
+                            polygon = bldg.polygon.map(::remapCoord),
+                            fencePolygon = if (bldg.fencePolygon.isNotEmpty()) bldg.fencePolygon.map(::remapCoord) else emptyList(),
+                            gateCoord = bldg.gateCoord?.let(::remapCoord)
+                        )
+                    )
+                }
+            }
+
+            val mergedPois = ArrayList<ExtractedPoiMetadata>(totalPoisEst)
+            val seenPoiIds = HashSet<Long>(totalPoisEst)
+            for (b in bundles) {
+                for (poi in b.pois) {
+                    if (poi.osmId != 0L && !seenPoiIds.add(poi.osmId)) continue
+                    mergedPois.add(poi.copy(coord = remapCoord(poi.coord)))
+                }
+            }
+
+            val mergedWaters = ArrayList<ExtractedWaterPolygon>()
+            val seenWaterIds = HashSet<Long>()
+            for (b in bundles) {
+                for (wp in b.waterPolygons) {
+                    if (wp.osmId != 0L && !seenWaterIds.add(wp.osmId)) continue
+                    mergedWaters.add(wp.copy(polygon = wp.polygon.map(::remapCoord)))
+                }
+            }
+
+            val mergedRoads = ArrayList<ExtractedRoadWay>(totalRoadsEst)
+            val seenRoadExact = HashSet<String>(totalRoadsEst)
+            val seenRoadIds = HashSet<Long>(totalRoadsEst)
+            var synthRoadSeq = 1L
+            var totalRoadLenM = 0.0
+            for (b in bundles) {
+                for (r in b.roads) {
+                    if (r.nodes.size < 2) continue
+                    val remappedNodes = r.nodes.map(::remapCoord)
+                    val f = remappedNodes.first()
+                    val l = remappedNodes.last()
+                    val exactKey = "${r.osmId}:${f.xM.roundToInt()},${f.yM.roundToInt()}->${l.xM.roundToInt()},${l.yM.roundToInt()}"
+                    if (!seenRoadExact.add(exactKey)) continue
+                    val uid = if (r.osmId != 0L && seenRoadIds.add(r.osmId)) r.osmId else (r.osmId * 1000L + synthRoadSeq++)
+                    totalRoadLenM += r.lengthM
+                    mergedRoads.add(r.copy(osmId = uid, nodes = remappedNodes))
+                }
+            }
+
+            val mergedWaterways = ArrayList<ExtractedWaterway>()
+            val seenWwExact = HashSet<String>()
+            val seenWwIds = HashSet<Long>()
+            var synthWwSeq = 1L
+            for (b in bundles) {
+                for (ww in b.waterways) {
+                    if (ww.nodes.size < 2) continue
+                    val remappedNodes = ww.nodes.map(::remapCoord)
+                    val f = remappedNodes.first()
+                    val l = remappedNodes.last()
+                    val exactKey = "${ww.osmId}:${f.xM.roundToInt()},${f.yM.roundToInt()}->${l.xM.roundToInt()},${l.yM.roundToInt()}"
+                    if (!seenWwExact.add(exactKey)) continue
+                    val uid = if (ww.osmId != 0L && seenWwIds.add(ww.osmId)) ww.osmId else (ww.osmId * 1000L + synthWwSeq++)
+                    mergedWaterways.add(ww.copy(osmId = uid, nodes = remappedNodes))
+                }
+            }
+
+            val firstMeta = bundles.first().metadata
+            val mergedMeta = MagadiTownMetadata(
+                placeName = placeName,
+                extractedAtIso = firstMeta.extractedAtIso,
+                osmSourceUrl = firstMeta.osmSourceUrl,
+                demSourceUrl = firstMeta.demSourceUrl,
+                demResolutionM = firstMeta.demResolutionM,
+                lakeLevelAslM = firstMeta.lakeLevelAslM,
+                isLiveExtracted = false,
+                roadCount = mergedRoads.size,
+                totalRoadLengthKm = (totalRoadLenM / 1000.0).toFloat(),
+                buildingCount = mergedBuildings.size,
+                totalBuildingFootprintM2 = totalBldgArea.toFloat(),
+                waterCount = mergedWaters.size,
+                waterwayCount = mergedWaterways.size,
+                poiCount = mergedPois.size,
+                elevMinM = demMin,
+                elevMaxM = demMax,
+                elevMeanM = demMean,
+                isBinaryServed = true
+            )
+
+            return MagadiTownBundle(
+                bounds = unifiedBounds,
+                metadata = mergedMeta,
+                demGrid = unifiedDemGrid,
+                roads = mergedRoads,
+                buildings = mergedBuildings,
+                pois = mergedPois,
+                waterPolygons = mergedWaters,
+                waterways = mergedWaterways
             )
         }
     }

@@ -45,9 +45,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.lifecycle.viewmodel.compose.viewModel
 import org.json.JSONArray
 import org.json.JSONObject
 import com.example.ui.theme.*
+import com.example.viewmodel.LangataRoadViewModel
+import com.example.viewmodel.MombasaBlocksViewModel
 
 data class RoadCorridorPoint(
     val distM: Float,
@@ -113,6 +116,8 @@ data class TerrainChunkUiModel(
 enum class KenyaGridTab(val label: String, val icon: String) {
     MAGADI_TOWN_3X5("🏙️ Magadi Town 3×5km (1m)", "magadi_town"),
     C58_CORRIDOR_3KM("🛣️ Route C58 ±1.5km Map", "c58_corridor"),
+    LANGATA_CORRIDOR_3KM("🛣️ Lang'ata ±1.5km Map", "langata_corridor"),
+    MOMBASA_BLOCKS("🏝️ Mombasa County (1m)", "mombasa_county"),
     ROAD_CORRIDOR("🛣️ Road & Chunks Visualizer", "corridor"),
     ELEVATION_2D_PROFILE("📈 2D Elevation Profile", "profile"),
     TERRAIN_CHUNKS_5X5("🧩 25 Terrain Chunks", "chunks"),
@@ -467,6 +472,22 @@ fun KenyaTerrainGridScreen(
                 }
                 KenyaGridTab.C58_CORRIDOR_3KM -> {
                     C58CorridorScreen(
+                        modifier = Modifier.fillMaxSize(),
+                        isFullScreenMap = isFullScreenMap,
+                        onToggleFullScreenMap = onToggleFullScreenMap
+                    )
+                }
+                KenyaGridTab.LANGATA_CORRIDOR_3KM -> {
+                    C58CorridorScreen(
+                        c58ViewModel = viewModel<LangataRoadViewModel>(),
+                        modifier = Modifier.fillMaxSize(),
+                        isFullScreenMap = isFullScreenMap,
+                        onToggleFullScreenMap = onToggleFullScreenMap
+                    )
+                }
+                KenyaGridTab.MOMBASA_BLOCKS -> {
+                    MagadiTownScreen(
+                        magadiViewModel = viewModel<MombasaBlocksViewModel>(),
                         modifier = Modifier.fillMaxSize(),
                         isFullScreenMap = isFullScreenMap,
                         onToggleFullScreenMap = onToggleFullScreenMap
@@ -2141,7 +2162,11 @@ val roadPoints = (0 until count).map {
                 }
             }
 
-            if (isFullScreenMap && activeTab != KenyaGridTab.MAGADI_TOWN_3X5 && activeTab != KenyaGridTab.C58_CORRIDOR_3KM) {
+            if (isFullScreenMap &&
+                activeTab != KenyaGridTab.MAGADI_TOWN_3X5 &&
+                activeTab != KenyaGridTab.C58_CORRIDOR_3KM &&
+                activeTab != KenyaGridTab.LANGATA_CORRIDOR_3KM
+            ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = DarkSurface.copy(alpha = 0.88f),

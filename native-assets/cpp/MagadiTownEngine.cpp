@@ -13,40 +13,58 @@ constexpr double PI_D = 3.14159265358979323846;
 constexpr double DEG2RAD_D = PI_D / 180.0;
 }
 
-MagadiTownEngine& MagadiTownEngine::getInstance() {
-    static MagadiTownEngine instance;
-    return instance;
+MagadiTownEngine& MagadiTownEngine::getInstance(int engineId) {
+    static MagadiTownEngine instance0(0);
+    static MagadiTownEngine instance1(1);
+    return (engineId == 1) ? instance1 : instance0;
 }
 
-MagadiTownEngine::MagadiTownEngine() {
-    m_bounds.centerLat = CENTER_LAT;
-    m_bounds.centerLon = CENTER_LON;
-    m_bounds.widthM = DOMAIN_WIDTH_M;
-    m_bounds.heightM = DOMAIN_HEIGHT_M;
+MagadiTownEngine::MagadiTownEngine(int engineId) : m_engineId(engineId) {
+    if (engineId == 1) {
+        m_lakeLevelAslM = 0.2f;
+        configureDomainBounds(-4.0435, 39.6682, 3000.0, 3234.0);
+    } else {
+        m_lakeLevelAslM = 602.5f;
+        configureDomainBounds(CENTER_LAT, CENTER_LON, DOMAIN_WIDTH_M, DOMAIN_HEIGHT_M);
+    }
+}
+
+void MagadiTownEngine::configureDomainBounds(double centerLat, double centerLon, double widthM, double heightM) {
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    double safeW = std::max(100.0, widthM);
+    double safeH = std::max(100.0, heightM);
+    m_bounds.centerLat = centerLat;
+    m_bounds.centerLon = centerLon;
+    m_bounds.widthM = safeW;
+    m_bounds.heightM = safeH;
     m_bounds.metersPerDegLat = 110574.0;
-    m_bounds.metersPerDegLon = 111320.0 * std::cos(CENTER_LAT * DEG2RAD_D);
+    m_bounds.metersPerDegLon = 111320.0 * std::cos(centerLat * DEG2RAD_D);
 
-    double halfLatDeg = (DOMAIN_HEIGHT_M * 0.5) / m_bounds.metersPerDegLat;
-    double halfLonDeg = (DOMAIN_WIDTH_M * 0.5) / m_bounds.metersPerDegLon;
+    double halfLatDeg = (safeH * 0.5) / m_bounds.metersPerDegLat;
+    double halfLonDeg = (safeW * 0.5) / m_bounds.metersPerDegLon;
 
-    m_bounds.minLat = CENTER_LAT - halfLatDeg;
-    m_bounds.maxLat = CENTER_LAT + halfLatDeg;
-    m_bounds.minLon = CENTER_LON - halfLonDeg;
-    m_bounds.maxLon = CENTER_LON + halfLonDeg;
+    m_bounds.minLat = centerLat - halfLatDeg;
+    m_bounds.maxLat = centerLat + halfLatDeg;
+    m_bounds.minLon = centerLon - halfLonDeg;
+    m_bounds.maxLon = centerLon + halfLonDeg;
 
     latLonToUtm37S(m_bounds.minLat, m_bounds.minLon, m_bounds.originUtmEast, m_bounds.originUtmNorth);
+    rebuildSpatialIndex();
 }
 
 MagadiTownGeoBounds MagadiTownEngine::getGeoBounds() const {
+    std::shared_lock<std::shared_mutex> lock(m_mutex);
     return m_bounds;
 }
 
 void MagadiTownEngine::latLonToLocalMetric(double lat, double lon, float& outXM, float& outYM) const {
+    std::shared_lock<std::shared_mutex> lock(m_mutex);
     outXM = static_cast<float>((lon - m_bounds.minLon) * m_bounds.metersPerDegLon);
     outYM = static_cast<float>((lat - m_bounds.minLat) * m_bounds.metersPerDegLat);
 }
 
 void MagadiTownEngine::localMetricToLatLon(float xM, float yM, double& outLat, double& outLon) const {
+    std::shared_lock<std::shared_mutex> lock(m_mutex);
     outLon = m_bounds.minLon + static_cast<double>(xM) / m_bounds.metersPerDegLon;
     outLat = m_bounds.minLat + static_cast<double>(yM) / m_bounds.metersPerDegLat;
 }
@@ -126,9 +144,10 @@ void MagadiTownEngine::setDemControlGrid(int cols, int rows, const std::vector<f
         m_demRows = rows;
         const int count = cols * rows;
         m_demElevations.resize(static_cast<size_t>(count));
+        const float fallbackElev = (m_engineId == 1) ? 8.0f : 620.0f;
         for (int i = 0; i < count; ++i) {
             float e = elevationsM[static_cast<size_t>(i)];
-            m_demElevations[static_cast<size_t>(i)] = std::isfinite(e) ? e : 620.0f;
+            m_demElevations[static_cast<size_t>(i)] = std::isfinite(e) ? e : fallbackElev;
         }
         m_hasLiveDem = true;
     }
@@ -143,7 +162,7 @@ void MagadiTownEngine::setLakeAndWaterPolygons(
     float lakeLevelAslM,
     const std::vector<MagadiTownWaterPolygon2D>& waterPolys) {
     std::unique_lock<std::shared_mutex> lock(m_mutex);
-    m_lakeLevelAslM = std::isfinite(lakeLevelAslM) ? lakeLevelAslM : 602.5f;
+    m_lakeLevelAslM = std::isfinite(lakeLevelAslM) ? lakeLevelAslM : ((m_engineId == 1) ? 0.2f : 602.5f);
     m_waterPolygons = waterPolys;
 }
 
@@ -158,6 +177,48 @@ void MagadiTownEngine::setFeatureFootprints(
     std::unique_lock<std::shared_mutex> lock(m_mutex);
     m_roadSegments = roads;
     m_buildingRects = buildings;
+    rebuildSpatialIndex();
+}
+
+void MagadiTownEngine::rebuildSpatialIndex() {
+    const int totalCells = SPATIAL_GRID_N * SPATIAL_GRID_N;
+    m_roadBuckets.assign(static_cast<size_t>(totalCells), {});
+    m_bldgBuckets.assign(static_cast<size_t>(totalCells), {});
+
+    const float maxW = static_cast<float>(std::max(100.0, m_bounds.widthM));
+    const float maxH = static_cast<float>(std::max(100.0, m_bounds.heightM));
+    const float invCellW = static_cast<float>(SPATIAL_GRID_N) / maxW;
+    const float invCellH = static_cast<float>(SPATIAL_GRID_N) / maxH;
+
+    for (size_t i = 0; i < m_roadSegments.size(); ++i) {
+        const auto& seg = m_roadSegments[i];
+        float minX = std::min(seg.x0, seg.x1) - seg.halfWidthM;
+        float maxX = std::max(seg.x0, seg.x1) + seg.halfWidthM;
+        float minY = std::min(seg.y0, seg.y1) - seg.halfWidthM;
+        float maxY = std::max(seg.y0, seg.y1) + seg.halfWidthM;
+        int c0 = std::clamp(static_cast<int>(std::floor(minX * invCellW)), 0, SPATIAL_GRID_N - 1);
+        int c1 = std::clamp(static_cast<int>(std::floor(maxX * invCellW)), 0, SPATIAL_GRID_N - 1);
+        int r0 = std::clamp(static_cast<int>(std::floor(minY * invCellH)), 0, SPATIAL_GRID_N - 1);
+        int r1 = std::clamp(static_cast<int>(std::floor(maxY * invCellH)), 0, SPATIAL_GRID_N - 1);
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                m_roadBuckets[static_cast<size_t>(r * SPATIAL_GRID_N + c)].push_back(static_cast<int>(i));
+            }
+        }
+    }
+
+    for (size_t i = 0; i < m_buildingRects.size(); ++i) {
+        const auto& b = m_buildingRects[i];
+        int c0 = std::clamp(static_cast<int>(std::floor(b.minX * invCellW)), 0, SPATIAL_GRID_N - 1);
+        int c1 = std::clamp(static_cast<int>(std::floor(b.maxX * invCellW)), 0, SPATIAL_GRID_N - 1);
+        int r0 = std::clamp(static_cast<int>(std::floor(b.minY * invCellH)), 0, SPATIAL_GRID_N - 1);
+        int r1 = std::clamp(static_cast<int>(std::floor(b.maxY * invCellH)), 0, SPATIAL_GRID_N - 1);
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                m_bldgBuckets[static_cast<size_t>(r * SPATIAL_GRID_N + c)].push_back(static_cast<int>(i));
+            }
+        }
+    }
 }
 
 static float catmullRom(float p0, float p1, float p2, float p3, float t) {
@@ -174,8 +235,8 @@ float MagadiTownEngine::sampleBilinearDem(float xM, float yM) const {
         return computeBaselineMagadiElev(xM, yM);
     }
 
-    float nx = std::clamp(xM / static_cast<float>(DOMAIN_WIDTH_M), 0.0f, 1.0f);
-    float ny = std::clamp(yM / static_cast<float>(DOMAIN_HEIGHT_M), 0.0f, 1.0f);
+    float nx = std::clamp(xM / static_cast<float>(std::max(100.0, m_bounds.widthM)), 0.0f, 1.0f);
+    float ny = std::clamp(yM / static_cast<float>(std::max(100.0, m_bounds.heightM)), 0.0f, 1.0f);
 
     float gx = nx * static_cast<float>(m_demCols - 1);
     float gy = ny * static_cast<float>(m_demRows - 1);
@@ -205,8 +266,14 @@ float MagadiTownEngine::sampleBilinearDem(float xM, float yM) const {
 }
 
 float MagadiTownEngine::computeBaselineMagadiElev(float xM, float yM) const {
-    float nx = std::clamp(xM / static_cast<float>(DOMAIN_WIDTH_M), 0.0f, 1.0f);
-    float ny = std::clamp(yM / static_cast<float>(DOMAIN_HEIGHT_M), 0.0f, 1.0f);
+    float nx = std::clamp(xM / static_cast<float>(std::max(100.0, m_bounds.widthM)), 0.0f, 1.0f);
+    float ny = std::clamp(yM / static_cast<float>(std::max(100.0, m_bounds.heightM)), 0.0f, 1.0f);
+
+    if (m_engineId == 1 || m_lakeLevelAslM < 100.0f) {
+        float terrace = 4.0f + ny * 18.0f + (1.0f - nx) * 8.0f;
+        float undulation = (fbmNoise(xM * 0.0014f, yM * 0.0014f, 4, 2.0f, 0.5f) - 0.5f) * 8.0f;
+        return std::max(0.0f, terrace + undulation);
+    }
 
     // Physical Rift basin floor (Lake Magadi ~596m on west) rising sharply to Magadi peninsula & eastern scarp (~685-760m)
     float lakeBasin = 595.5f;
@@ -261,8 +328,8 @@ bool MagadiTownEngine::isPointInWaterPolygon(
 }
 
 float MagadiTownEngine::sampleLandElevationRaw(float xM, float yM) const {
-    float cx = std::clamp(xM, 0.0f, static_cast<float>(DOMAIN_WIDTH_M));
-    float cy = std::clamp(yM, 0.0f, static_cast<float>(DOMAIN_HEIGHT_M));
+    float cx = std::clamp(xM, 0.0f, static_cast<float>(std::max(100.0, m_bounds.widthM)));
+    float cy = std::clamp(yM, 0.0f, static_cast<float>(std::max(100.0, m_bounds.heightM)));
 
     float macroElev = sampleBilinearDem(cx, cy);
 
@@ -275,11 +342,12 @@ float MagadiTownEngine::sampleLandElevationRaw(float xM, float yM) const {
 float MagadiTownEngine::sampleElevationAt1mUnlocked(float xM, float yM,
                                                      float contourInterval,
                                                      float stepTerracing) const {
-    float cx = std::clamp(xM, 0.0f, static_cast<float>(DOMAIN_WIDTH_M));
-    float cy = std::clamp(yM, 0.0f, static_cast<float>(DOMAIN_HEIGHT_M));
+    float cx = std::clamp(xM, 0.0f, static_cast<float>(std::max(100.0, m_bounds.widthM)));
+    float cy = std::clamp(yM, 0.0f, static_cast<float>(std::max(100.0, m_bounds.heightM)));
+    const float fallbackElev = (m_engineId == 1 || m_lakeLevelAslM < 100.0f) ? 8.0f : 620.0f;
 
     float rawElev = sampleLandElevationRaw(cx, cy);
-    if (!std::isfinite(rawElev)) rawElev = 620.0f;
+    if (!std::isfinite(rawElev)) rawElev = fallbackElev;
 
     bool isSaltPan = false;
     float edgeFactor = 0.0f;
@@ -294,7 +362,7 @@ float MagadiTownEngine::sampleElevationAt1mUnlocked(float xM, float yM,
         float stepped = std::round(rawElev / contourInterval) * contourInterval;
         rawElev = rawElev * (1.0f - stepTerracing) + stepped * stepTerracing;
     }
-    return std::isfinite(rawElev) ? rawElev : 620.0f;
+    return std::isfinite(rawElev) ? rawElev : fallbackElev;
 }
 
 float MagadiTownEngine::sampleElevationAt1m(float xM, float yM,
@@ -305,7 +373,14 @@ float MagadiTownEngine::sampleElevationAt1m(float xM, float yM,
 }
 
 bool MagadiTownEngine::isPointOnRoad(float xM, float yM) const {
-    for (const auto& seg : m_roadSegments) {
+    if (m_roadSegments.empty() || m_roadBuckets.empty()) return false;
+    const float maxW = static_cast<float>(std::max(100.0, m_bounds.widthM));
+    const float maxH = static_cast<float>(std::max(100.0, m_bounds.heightM));
+    int c = std::clamp(static_cast<int>(std::floor((xM / maxW) * SPATIAL_GRID_N)), 0, SPATIAL_GRID_N - 1);
+    int r = std::clamp(static_cast<int>(std::floor((yM / maxH) * SPATIAL_GRID_N)), 0, SPATIAL_GRID_N - 1);
+    const auto& bucket = m_roadBuckets[static_cast<size_t>(r * SPATIAL_GRID_N + c)];
+    for (int idx : bucket) {
+        const auto& seg = m_roadSegments[static_cast<size_t>(idx)];
         float minX = std::min(seg.x0, seg.x1) - seg.halfWidthM;
         float maxX = std::max(seg.x0, seg.x1) + seg.halfWidthM;
         float minY = std::min(seg.y0, seg.y1) - seg.halfWidthM;
@@ -325,7 +400,14 @@ bool MagadiTownEngine::isPointOnRoad(float xM, float yM) const {
 }
 
 bool MagadiTownEngine::isPointOnBuilding(float xM, float yM) const {
-    for (const auto& b : m_buildingRects) {
+    if (m_buildingRects.empty() || m_bldgBuckets.empty()) return false;
+    const float maxW = static_cast<float>(std::max(100.0, m_bounds.widthM));
+    const float maxH = static_cast<float>(std::max(100.0, m_bounds.heightM));
+    int c = std::clamp(static_cast<int>(std::floor((xM / maxW) * SPATIAL_GRID_N)), 0, SPATIAL_GRID_N - 1);
+    int r = std::clamp(static_cast<int>(std::floor((yM / maxH) * SPATIAL_GRID_N)), 0, SPATIAL_GRID_N - 1);
+    const auto& bucket = m_bldgBuckets[static_cast<size_t>(r * SPATIAL_GRID_N + c)];
+    for (int idx : bucket) {
+        const auto& b = m_buildingRects[static_cast<size_t>(idx)];
         if (xM >= b.minX && xM <= b.maxX && yM >= b.minY && yM <= b.maxY) {
             return true;
         }
@@ -335,13 +417,16 @@ bool MagadiTownEngine::isPointOnBuilding(float xM, float yM) const {
 
 MagadiTownPointTelemetry MagadiTownEngine::getTelemetryAt(float xM, float yM) const {
     std::shared_lock<std::shared_mutex> lock(m_mutex);
+    const double maxW = std::max(100.0, m_bounds.widthM);
+    const double maxH = std::max(100.0, m_bounds.heightM);
     MagadiTownPointTelemetry t;
-    t.xM = std::clamp(xM, 0.0f, static_cast<float>(DOMAIN_WIDTH_M));
-    t.yM = std::clamp(yM, 0.0f, static_cast<float>(DOMAIN_HEIGHT_M));
-    t.cellCol = std::clamp(static_cast<int>(std::floor(t.xM)), 0, static_cast<int>(DOMAIN_WIDTH_M) - 1);
-    t.cellRow = std::clamp(static_cast<int>(std::floor(t.yM)), 0, static_cast<int>(DOMAIN_HEIGHT_M) - 1);
+    t.xM = std::clamp(xM, 0.0f, static_cast<float>(maxW));
+    t.yM = std::clamp(yM, 0.0f, static_cast<float>(maxH));
+    t.cellCol = std::clamp(static_cast<int>(std::floor(t.xM)), 0, std::max(0, static_cast<int>(maxW) - 1));
+    t.cellRow = std::clamp(static_cast<int>(std::floor(t.yM)), 0, std::max(0, static_cast<int>(maxH) - 1));
 
-    localMetricToLatLon(t.xM, t.yM, t.lat, t.lon);
+    t.lon = m_bounds.minLon + static_cast<double>(t.xM) / m_bounds.metersPerDegLon;
+    t.lat = m_bounds.minLat + static_cast<double>(t.yM) / m_bounds.metersPerDegLat;
     latLonToUtm37S(t.lat, t.lon, t.utmEast, t.utmNorth);
 
     float eC = sampleElevationAt1mUnlocked(t.xM, t.yM);
@@ -421,14 +506,14 @@ MagadiSceneMesh MagadiTownEngine::generateOverview3x5Mesh(
     resZ = std::clamp(resZ, 17, 121);
     float vExag = std::clamp(verticalExaggeration, 0.5f, 6.0f);
 
-    const float widthM = static_cast<float>(DOMAIN_WIDTH_M);
-    const float heightM = static_cast<float>(DOMAIN_HEIGHT_M);
+    const float widthM = static_cast<float>(std::max(100.0, m_bounds.widthM));
+    const float heightM = static_cast<float>(std::max(100.0, m_bounds.heightM));
     const float stepX = widthM / static_cast<float>(resX - 1);
     const float stepZ = heightM / static_cast<float>(resZ - 1);
 
-    // Exact 3:5 aspect ratio in 3D scene space
+    // Proportional aspect ratio in 3D scene space
     const float sceneWidth = 48.0f;
-    const float sceneDepth = 80.0f;
+    const float sceneDepth = std::clamp(48.0f * (heightM / std::max(100.0f, widthM)), 24.0f, 120.0f);
 
     std::vector<float> heights(resX * resZ);
     float minH = 1e9f;
@@ -490,8 +575,10 @@ MagadiSceneMesh MagadiTownEngine::generateOverview3x5Mesh(
             bool isSalt = false;
             float depthFac = 0.0f;
             bool inWaterPoly = isPointInWaterPolygon(xM, yM, isSalt, depthFac);
+            bool isCoastal = (m_engineId == 1 || m_lakeLevelAslM < 100.0f);
             bool isLake = (rawElev <= m_lakeLevelAslM + 0.05f || inWaterPoly);
-            bool isTrona = (!isLake && rawElev <= m_lakeLevelAslM + 3.5f);
+            bool isTrona = (!isCoastal && !isLake && rawElev <= m_lakeLevelAslM + 3.5f);
+            bool isSandShore = (isCoastal && !isLake && rawElev <= m_lakeLevelAslM + 2.5f);
 
             MagadiVertex v{};
             v.x = xScaled;
@@ -503,9 +590,9 @@ MagadiSceneMesh MagadiTownEngine::generateOverview3x5Mesh(
             v.slopeDeg = slopeDeg;
             v.isRoadSurface = onRoad && !isLake;
             v.isWaterSurface = isLake;
-            v.isMudSurface = isTrona;
+            v.isMudSurface = isTrona || isSandShore;
             v.isGravelSurface = onBldg && !isLake;
-            v.grassWeight = (!onRoad && !isLake && !isTrona && slopeDeg < 18.0f) ? 1.0f : 0.0f;
+            v.grassWeight = (!onRoad && !isLake && !isTrona && !isSandShore && slopeDeg < 18.0f) ? 1.0f : 0.0f;
             v.dirtWeight = (onBldg && !isLake) ? 1.0f : 0.0f;
             v.rockWeight = (slopeDeg >= 18.0f) ? 0.90f : 0.0f;
             v.snowWeight = isTrona ? 1.0f : 0.0f;
@@ -514,7 +601,7 @@ MagadiSceneMesh MagadiTownEngine::generateOverview3x5Mesh(
             float cInt = std::max(1.0f, contourInterval);
             v.isolineFactor = std::abs(std::fmod(rawElev, cInt) / cInt - 0.5f) * 2.0f;
             std::strncpy(v.surfaceType,
-                         isLake ? "water" : (v.isRoadSurface ? "asphalt" : (v.isGravelSurface ? "gravel" : (isTrona ? "trona_soda_crust" : "savannah_scrub"))),
+                         isLake ? "water" : (v.isRoadSurface ? "asphalt" : (v.isGravelSurface ? "gravel" : (isTrona ? "trona_soda_crust" : (isSandShore ? "coastal_coral_sand" : (isCoastal ? "coastal_palm_scrub" : "savannah_scrub"))))),
                          sizeof(v.surfaceType) - 1);
             mesh.vertices.push_back(v);
         }
@@ -549,8 +636,10 @@ MagadiSceneMesh MagadiTownEngine::generateLocal1mWindowMesh(
     float halfSpan = static_cast<float>(windowCells) * 0.5f;
     float vExag = std::clamp(verticalExaggeration, 0.5f, 6.0f);
 
-    float cX = std::clamp(centerXM, halfSpan, static_cast<float>(DOMAIN_WIDTH_M) - halfSpan);
-    float cY = std::clamp(centerYM, halfSpan, static_cast<float>(DOMAIN_HEIGHT_M) - halfSpan);
+    const float widthM = static_cast<float>(std::max(100.0, m_bounds.widthM));
+    const float heightM = static_cast<float>(std::max(100.0, m_bounds.heightM));
+    float cX = std::clamp(centerXM, halfSpan, std::max(halfSpan, widthM - halfSpan));
+    float cY = std::clamp(centerYM, halfSpan, std::max(halfSpan, heightM - halfSpan));
 
     const float stepM = 1.0f; // Exact 1.0m grid resolution!
     const float sceneSpan = 56.0f;
@@ -616,8 +705,10 @@ MagadiSceneMesh MagadiTownEngine::generateLocal1mWindowMesh(
             bool isSalt = false;
             float depthFac = 0.0f;
             bool inWaterPoly = isPointInWaterPolygon(xM, yM, isSalt, depthFac);
+            bool isCoastal = (m_engineId == 1 || m_lakeLevelAslM < 100.0f);
             bool isLake = (rawElev <= m_lakeLevelAslM + 0.05f || inWaterPoly);
-            bool isTrona = (!isLake && rawElev <= m_lakeLevelAslM + 3.0f);
+            bool isTrona = (!isCoastal && !isLake && rawElev <= m_lakeLevelAslM + 3.0f);
+            bool isSandShore = (isCoastal && !isLake && rawElev <= m_lakeLevelAslM + 2.5f);
 
             MagadiVertex v{};
             v.x = xScaled;
@@ -629,9 +720,9 @@ MagadiSceneMesh MagadiTownEngine::generateLocal1mWindowMesh(
             v.slopeDeg = slopeDeg;
             v.isRoadSurface = onRoad && !isLake;
             v.isWaterSurface = isLake;
-            v.isMudSurface = isTrona;
+            v.isMudSurface = isTrona || isSandShore;
             v.isGravelSurface = onBldg && !isLake;
-            v.grassWeight = (!onRoad && !isLake && !isTrona && slopeDeg < 18.0f) ? 1.0f : 0.0f;
+            v.grassWeight = (!onRoad && !isLake && !isTrona && !isSandShore && slopeDeg < 18.0f) ? 1.0f : 0.0f;
             v.dirtWeight = (onBldg && !isLake) ? 1.0f : 0.0f;
             v.rockWeight = (slopeDeg >= 18.0f) ? 0.90f : 0.0f;
             v.snowWeight = isTrona ? 1.0f : 0.0f;
@@ -640,7 +731,7 @@ MagadiSceneMesh MagadiTownEngine::generateLocal1mWindowMesh(
             float cInt = std::max(0.5f, contourInterval);
             v.isolineFactor = std::abs(std::fmod(rawElev, cInt) / cInt - 0.5f) * 2.0f;
             std::strncpy(v.surfaceType,
-                         isLake ? "water" : (v.isRoadSurface ? "asphalt" : (v.isGravelSurface ? "gravel" : (isTrona ? "trona_soda_crust" : "savannah_scrub"))),
+                         isLake ? "water" : (v.isRoadSurface ? "asphalt" : (v.isGravelSurface ? "gravel" : (isTrona ? "trona_soda_crust" : (isSandShore ? "coastal_coral_sand" : (isCoastal ? "coastal_palm_scrub" : "savannah_scrub"))))),
                          sizeof(v.surfaceType) - 1);
             mesh.vertices.push_back(v);
         }

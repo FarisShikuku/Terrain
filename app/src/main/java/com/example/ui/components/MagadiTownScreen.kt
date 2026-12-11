@@ -104,6 +104,8 @@ fun MagadiTownScreen(
         demResM <= 40f -> "SRTM 30m DEM"
         else -> "DEM ${demResM.roundToInt()}m"
     }
+    val isCoastal = magadiViewModel.isMombasaMode || lakeLevelAslM < 100f
+    val fullSpanM = maxOf(bounds.widthM.toFloat(), bounds.heightM.toFloat()).coerceAtLeast(100f)
 
     Column(
         modifier = modifier
@@ -119,6 +121,8 @@ fun MagadiTownScreen(
                     buildingCount = bundle?.buildings?.size ?: 0,
                     waterCount = bundle?.waterPolygons?.size ?: 0,
                     lakeLevelAslM = lakeLevelAslM,
+                    isCoastal = isCoastal,
+                    blockLabel = if (magadiViewModel.isMombasaMode) "Mombasa County" else null,
                     showEnvSliders = showEnvSliders,
                     canHideText = activeSubView != MagadiSubView.DATA_COORDS,
                     onReloadBinary = { magadiViewModel.reloadBinaryPack() },
@@ -167,6 +171,8 @@ fun MagadiTownScreen(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         MagadiMapToolbar(
                             viewWidthM = viewWidthM,
+                            fullSpanM = fullSpanM,
+                            isCoastal = isCoastal,
                             show1mGrid = show1mGrid,
                             showElevationRaster = showElevationRaster,
                             showWater = showWater,
@@ -191,6 +197,7 @@ fun MagadiTownScreen(
                         AnimatedVisibility(visible = showEnvSliders) {
                             MagadiLakeAndDepthBar(
                                 lakeLevelAslM = lakeLevelAslM,
+                                isCoastal = isCoastal,
                                 verticalExaggeration = verticalExaggeration,
                                 onLakeLevelChange = { magadiViewModel.setLakeLevel(it) },
                                 onVerticalExagChange = { magadiViewModel.setVerticalExaggeration(it) }
@@ -232,7 +239,7 @@ fun MagadiTownScreen(
                         onPan = { dx, dy, w -> magadiViewModel.pan2D(dx, dy, w) },
                         onZoom = { f -> magadiViewModel.zoom2D(f) },
                         onTapInspect = { x, y, w, h -> magadiViewModel.inspectPointAtScreen(x, y, w, h) },
-                        onResetView = { magadiViewModel.setZoomPreset(3000f) },
+                        onResetView = { magadiViewModel.setZoomPreset(fullSpanM) },
                         onSizeChanged = { w, h -> magadiViewModel.updateCanvasAspect(w, h) }
                     )
                 }
@@ -282,7 +289,7 @@ fun MagadiTownScreen(
                         onPan = { dx, dy, w -> magadiViewModel.pan2D(dx, dy, w) },
                         onZoom = { f -> magadiViewModel.zoom2D(f) },
                         onTapInspect = { x, y, w, h -> magadiViewModel.inspectPointAtScreen(x, y, w, h) },
-                        onResetView = { magadiViewModel.setZoomPreset(3000f) },
+                        onResetView = { magadiViewModel.setZoomPreset(fullSpanM) },
                         onSizeChanged = { w, h -> magadiViewModel.updateCanvasAspect(w, h) }
                     )
                 }
@@ -294,6 +301,7 @@ fun MagadiTownScreen(
                             terrainRenderMode = terrainRenderMode,
                             is3dWireframe = is3dWireframe,
                             showWater = showWater,
+                            isCoastal = isCoastal,
                             onSelect3dMode = { magadiViewModel.set3dMode(it) },
                             onSelectRenderMode = { magadiViewModel.terrainRenderMode.value = it },
                             onToggleWireframe = { magadiViewModel.is3dWireframe.value = !is3dWireframe },
@@ -304,6 +312,7 @@ fun MagadiTownScreen(
                         AnimatedVisibility(visible = showEnvSliders) {
                             MagadiLakeAndDepthBar(
                                 lakeLevelAslM = lakeLevelAslM,
+                                isCoastal = isCoastal,
                                 verticalExaggeration = verticalExaggeration,
                                 onLakeLevelChange = { magadiViewModel.setLakeLevel(it) },
                                 onVerticalExagChange = { magadiViewModel.setVerticalExaggeration(it) }
@@ -365,6 +374,7 @@ fun MagadiTownScreen(
                             terrainRenderMode = terrainRenderMode,
                             is3dWireframe = is3dWireframe,
                             showWater = showWater,
+                            isCoastal = isCoastal,
                             onSelect3dMode = { magadiViewModel.set3dMode(it) },
                             onSelectRenderMode = { magadiViewModel.terrainRenderMode.value = it },
                             onToggleWireframe = { magadiViewModel.is3dWireframe.value = !is3dWireframe },
@@ -375,6 +385,7 @@ fun MagadiTownScreen(
                         AnimatedVisibility(visible = showEnvSliders) {
                             MagadiLakeAndDepthBar(
                                 lakeLevelAslM = lakeLevelAslM,
+                                isCoastal = isCoastal,
                                 verticalExaggeration = verticalExaggeration,
                                 onLakeLevelChange = { magadiViewModel.setLakeLevel(it) },
                                 onVerticalExagChange = { magadiViewModel.setVerticalExaggeration(it) }
@@ -493,6 +504,8 @@ private fun MagadiStatusHeader(
     buildingCount: Int,
     waterCount: Int,
     lakeLevelAslM: Float,
+    isCoastal: Boolean,
+    blockLabel: String?,
     showEnvSliders: Boolean,
     canHideText: Boolean,
     onReloadBinary: () -> Unit,
@@ -516,10 +529,12 @@ private fun MagadiStatusHeader(
                 val statusLine = when (extractionState) {
                     is MagadiExtractionUiState.Extracting -> extractionState.stage
                     is MagadiExtractionUiState.Ready -> {
-                        "R:$roadCount • B:$buildingCount • W:$waterCount • ${"%.1f".format(lakeLevelAslM)}m"
+                        val prefix = if (blockLabel != null) "$blockLabel • " else ""
+                        val lvlPrefix = if (isCoastal) "SEA " else ""
+                        "${prefix}R:$roadCount • B:$buildingCount • W:$waterCount • ${lvlPrefix}${"%.1f".format(lakeLevelAslM)}m"
                     }
                     is MagadiExtractionUiState.Error -> "ERROR: ${extractionState.message}"
-                    MagadiExtractionUiState.Idle -> "Loading 3×5km binary GIS pack..."
+                    MagadiExtractionUiState.Idle -> "Loading binary GIS pack..."
                 }
                 Text(
                     text = statusLine,
@@ -590,10 +605,13 @@ private fun MagadiStatusHeader(
 @Composable
 private fun MagadiLakeAndDepthBar(
     lakeLevelAslM: Float,
+    isCoastal: Boolean,
     verticalExaggeration: Float,
     onLakeLevelChange: (Float) -> Unit,
     onVerticalExagChange: (Float) -> Unit
 ) {
+    val sliderMin = if (isCoastal) -1.5f else 594f
+    val sliderMax = if (isCoastal) 8.0f else 620f
     Surface(
         color = DarkSurface,
         border = BorderStroke(1.dp, DarkSurfaceHighlight),
@@ -611,16 +629,16 @@ private fun MagadiLakeAndDepthBar(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "LAKE LEVEL: ${"%.1f".format(lakeLevelAslM)}m ASL",
+                    text = "${if (isCoastal) "SEA LEVEL" else "LAKE LEVEL"}: ${"%.1f".format(lakeLevelAslM)}m ASL",
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
                     color = CyberCyan
                 )
                 Slider(
-                    value = lakeLevelAslM.coerceIn(594f, 620f),
+                    value = lakeLevelAslM.coerceIn(sliderMin, sliderMax),
                     onValueChange = onLakeLevelChange,
-                    valueRange = 594f..620f,
+                    valueRange = sliderMin..sliderMax,
                     colors = SliderDefaults.colors(
                         thumbColor = CyberCyan,
                         activeTrackColor = CyberCyan,
@@ -660,6 +678,8 @@ private fun MagadiLakeAndDepthBar(
 @Composable
 private fun MagadiMapToolbar(
     viewWidthM: Float,
+    fullSpanM: Float,
+    isCoastal: Boolean,
     show1mGrid: Boolean,
     showElevationRaster: Boolean,
     showWater: Boolean,
@@ -688,13 +708,24 @@ private fun MagadiMapToolbar(
                 .padding(horizontal = 8.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val presets = listOf(
-                3000f to "3×5km",
-                1000f to "1km",
-                250f to "250m",
-                60f to "60m",
-                20f to "1m GRID"
-            )
+            val presets = if (fullSpanM > 8000f) {
+                listOf(
+                    fullSpanM to "FULL COUNTY",
+                    5000f to "5km",
+                    1000f to "1km",
+                    250f to "250m",
+                    60f to "60m",
+                    20f to "1m GRID"
+                )
+            } else {
+                listOf(
+                    fullSpanM to (if (isCoastal) "FULL COUNTY" else "3×5km"),
+                    1000f to "1km",
+                    250f to "250m",
+                    60f to "60m",
+                    20f to "1m GRID"
+                )
+            }
             presets.forEach { (wM, lbl) ->
                 val active = kotlin.math.abs(viewWidthM - wM) < wM * 0.28f
                 ToggleChipPill(
@@ -705,7 +736,7 @@ private fun MagadiMapToolbar(
                     onClick = { onZoomPreset(wM) }
                 )
             }
-            ToggleChipPill("Lake/Depth", showEnvSliders, CyberCyan, "magadi_layer_env_sliders", onToggleEnvSliders)
+            ToggleChipPill(if (isCoastal) "Sea/Depth" else "Lake/Depth", showEnvSliders, CyberCyan, "magadi_layer_env_sliders", onToggleEnvSliders)
             ToggleChipPill("Water", showWater, CyberCyan, "magadi_layer_water", onToggleWater)
             ToggleChipPill("1m Grid", show1mGrid, CyberCyan, "magadi_layer_grid", onToggleGrid)
             ToggleChipPill("DEM", showElevationRaster, CyberCyan, "magadi_layer_dem", onToggleRaster)
@@ -724,6 +755,7 @@ private fun Magadi3dControlsBar(
     terrainRenderMode: TerrainRenderMode,
     is3dWireframe: Boolean,
     showWater: Boolean,
+    isCoastal: Boolean,
     onSelect3dMode: (String) -> Unit,
     onSelectRenderMode: (TerrainRenderMode) -> Unit,
     onToggleWireframe: () -> Unit,
@@ -739,7 +771,7 @@ private fun Magadi3dControlsBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         ToggleChipPill(
-            label = "3×5KM BLOCK",
+            label = if (isCoastal) "FULL COUNTY" else "3×5KM BLOCK",
             selected = terrain3dMode == "OVERVIEW_3X5KM",
             activeColor = CyberCyan,
             testTag = "magadi_3d_overview_btn",
@@ -753,7 +785,7 @@ private fun Magadi3dControlsBar(
             onClick = { onSelect3dMode("WINDOW_1M") }
         )
         ToggleChipPill(
-            label = "LAKE WATER",
+            label = if (isCoastal) "SEA WATER" else "LAKE WATER",
             selected = showWater,
             activeColor = CyberCyan,
             testTag = "magadi_3d_water_btn",

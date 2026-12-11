@@ -73,7 +73,7 @@ struct C58Sector3dTransform {
 
 class C58CorridorEngine {
 public:
-    static C58CorridorEngine& getInstance();
+    static C58CorridorEngine& getInstance(int corridorId = 0);
 
     static constexpr float HALF_WIDTH_M = 1500.0f;
     static constexpr float FULL_WIDTH_M = 3000.0f;
@@ -146,7 +146,7 @@ public:
                                          float verticalExaggeration = 1.6f) const;
 
 private:
-    C58CorridorEngine();
+    explicit C58CorridorEngine(int corridorId = 0);
 
     float pseudoNoise2D(float x, float y) const;
     float fbmNoise(float x, float y, int octaves, float lacunarity, float gain) const;
@@ -192,6 +192,7 @@ private:
     int m_demRows = 0;
     std::vector<float> m_demElevations;
 
+    int m_corridorId = 0;
     float m_lakeLevelAslM = 602.5f;
     std::vector<WaterPolyUtm> m_waterPolys;
     std::vector<RoadSegUtm> m_roadSegs;
