@@ -420,13 +420,15 @@ fun MagadiTownMap2D(
             // 2. Topographic Contour Isolines + Exact Lake Level Shoreline Contour
             if ((showContours || showWater) && raster != null && raster.cols >= 2 && raster.rows >= 2) {
                 if (showContours) {
-                    val contourStep = when {
+                    val elevSpan = (raster.maxElevM - raster.minElevM).coerceAtLeast(2f)
+                    val zoomMinStep = when {
                         viewWidthM <= 45f -> 0.5f
                         viewWidthM <= 140f -> 1.0f
                         viewWidthM <= 500f -> 2.0f
-                        viewWidthM <= 1500f -> 5.0f
+                        viewWidthM <= 1800f -> 5.0f
                         else -> 10.0f
                     }
+                    val contourStep = chooseMagadiAdaptiveContourStep(elevSpan, zoomMinStep)
                     drawRasterContours(
                         raster = raster,
                         contourStep = contourStep,
@@ -984,6 +986,29 @@ private fun bathymetricWaterColor(depthM: Float, hillshade: Float): Color {
     return Color(r, g, b)
 }
 
+private fun lerpMagadiTriple(a: Triple<Float, Float, Float>, b: Triple<Float, Float, Float>, t: Float): Triple<Float, Float, Float> {
+    val k = t.coerceIn(0f, 1f)
+    return Triple(
+        a.first + (b.first - a.first) * k,
+        a.second + (b.second - a.second) * k,
+        a.third + (b.third - a.third) * k
+    )
+}
+
+private fun chooseMagadiAdaptiveContourStep(elevSpan: Float, zoomMinStep: Float): Float {
+    val effectiveMin = if (elevSpan < zoomMinStep * 7f) {
+        (elevSpan / 14f).coerceAtLeast(0.5f)
+    } else {
+        zoomMinStep
+    }
+    val target = max(effectiveMin, elevSpan / 22f)
+    val intervals = floatArrayOf(0.5f, 1f, 2f, 5f, 10f, 20f, 25f, 50f, 100f)
+    for (step in intervals) {
+        if (step >= target) return step
+    }
+    return intervals.last()
+}
+
 private fun hypsometricColor(
     elevM: Float,
     lakeLevelAslM: Float,
@@ -992,11 +1017,18 @@ private fun hypsometricColor(
     isCoastal: Boolean = false
 ): Color {
     val (r, g, b) = if (isCoastal) {
-        when {
-            elevM <= lakeLevelAslM + 2.5f -> Triple(0.84f, 0.79f, 0.64f) // Coral sand shoreline & tidal flat
-            norm < 0.35f -> Triple(0.28f, 0.48f, 0.28f)                  // Coastal palm & urban lowland
-            norm < 0.72f -> Triple(0.38f, 0.56f, 0.34f)                  // Raised coral terrace & island
-            else -> Triple(0.56f, 0.48f, 0.34f)                          // Coastal limestone ridge
+        if (elevM <= lakeLevelAslM + 2.5f) {
+            Triple(0.84f, 0.79f, 0.64f) // Coral sand shoreline & tidal flat
+        } else {
+            val stop0 = Triple(0.28f, 0.48f, 0.28f) // Coastal palm & creek lowland
+            val stop1 = Triple(0.41f, 0.54f, 0.31f) // Raised coral terrace
+            val stop2 = Triple(0.60f, 0.47f, 0.30f) // Warm limestone slope
+            val stop3 = Triple(0.49f, 0.43f, 0.40f) // Nguu Tatu / crest ridge
+            when {
+                norm < 0.34f -> lerpMagadiTriple(stop0, stop1, norm / 0.34f)
+                norm < 0.68f -> lerpMagadiTriple(stop1, stop2, (norm - 0.34f) / 0.34f)
+                else -> lerpMagadiTriple(stop2, stop3, (norm - 0.68f) / 0.32f)
+            }
         }
     } else {
         when {
@@ -1072,11 +1104,11 @@ private fun DrawScope.drawRasterContours(
     val firstLevel = ceil(raster.minElevM / contourStep) * contourStep
     var h = firstLevel
     var guard = 0
-    while (h <= raster.maxElevM && guard < 40) {
+    while (h <= raster.maxElevM && guard < 80) {
         guard++
         val isIndex = abs(h - round(h / (contourStep * 5f)) * (contourStep * 5f)) < 0.05f
-        val lineColor = if (isIndex) Color(0xFFFFD54F).copy(alpha = 0.72f) else CyberCyan.copy(alpha = 0.36f)
-        val strokeW = if (isIndex) 1.8f else 0.9f
+        val lineColor = if (isIndex) Color(0xFFFFD54F).copy(alpha = 0.78f) else CyberCyan.copy(alpha = 0.42f)
+        val strokeW = if (isIndex) 1.9f else 1.0f
 
         for (r in 0 until rows - 1) {
             val y0 = raster.minYM + r * cellHM

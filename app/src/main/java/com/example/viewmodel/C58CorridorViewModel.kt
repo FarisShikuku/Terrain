@@ -48,11 +48,12 @@ open class C58CorridorViewModel(
     private val repo = C58CorridorRepository(application.applicationContext, dataset)
 
     private val _baselineBundle = MutableStateFlow(repo.buildBaselineBundle())
+    val corridorBundle: StateFlow<C58CorridorBundle> = _baselineBundle.asStateFlow()
 
     private val _extractionState = MutableStateFlow<C58ExtractionUiState>(C58ExtractionUiState.Idle)
     val extractionState: StateFlow<C58ExtractionUiState> = _extractionState.asStateFlow()
 
-    // 0 = ALL (S1..S10), 1..10 = specific corridor sector
+    // 0 = ALL (full corridor), 1..N = specific corridor sector
     private val _selectedSector = MutableStateFlow(1)
     val selectedSector: StateFlow<Int> = _selectedSector.asStateFlow()
 
@@ -60,13 +61,25 @@ open class C58CorridorViewModel(
     val activeSubView: StateFlow<C58SubView> = _activeSubView.asStateFlow()
 
     // 2D UTM Zone 37S Map Camera
-    private val _viewCenterUtmE = MutableStateFlow(if (dataset.isHighland) 251_000.0 else 200_500.0)
+    private val _viewCenterUtmE = MutableStateFlow(
+        when (dataset) {
+            CorridorDatasetId.LANGATA_NAIROBI -> 251_000.0
+            CorridorDatasetId.A8_MOMBASA_MALABA -> 574_700.0
+            CorridorDatasetId.C58_MAGADI -> 200_500.0
+        }
+    )
     val viewCenterUtmE: StateFlow<Double> = _viewCenterUtmE.asStateFlow()
 
-    private val _viewCenterUtmN = MutableStateFlow(if (dataset.isHighland) 9_853_500.0 else 9_794_500.0)
+    private val _viewCenterUtmN = MutableStateFlow(
+        when (dataset) {
+            CorridorDatasetId.LANGATA_NAIROBI -> 9_853_500.0
+            CorridorDatasetId.A8_MOMBASA_MALABA -> 9_551_500.0
+            CorridorDatasetId.C58_MAGADI -> 9_794_500.0
+        }
+    )
     val viewCenterUtmN: StateFlow<Double> = _viewCenterUtmN.asStateFlow()
 
-    private val _viewWidthM = MutableStateFlow(9500f) // Clamped 12m (1m grid!) .. 165,000m
+    private val _viewWidthM = MutableStateFlow(9500f) // Clamped 12m (1m grid!) .. 1,250,000m
     val viewWidthM: StateFlow<Float> = _viewWidthM.asStateFlow()
 
     private val _canvasAspect = MutableStateFlow(1.0f)
@@ -89,7 +102,13 @@ open class C58CorridorViewModel(
     private val _verticalExaggeration = MutableStateFlow(2.2f)
     val verticalExaggeration: StateFlow<Float> = _verticalExaggeration.asStateFlow()
 
-    private val _groundDatumAslM = MutableStateFlow(if (dataset.isHighland) 1600f else 450f)
+    private val _groundDatumAslM = MutableStateFlow(
+        when (dataset) {
+            CorridorDatasetId.LANGATA_NAIROBI -> 1600f
+            CorridorDatasetId.A8_MOMBASA_MALABA -> 0f
+            CorridorDatasetId.C58_MAGADI -> 450f
+        }
+    )
     val groundDatumAslM: StateFlow<Float> = _groundDatumAslM.asStateFlow()
 
     private val _sceneUnitsPerMeter3D = MutableStateFlow(0.02f)
@@ -102,8 +121,16 @@ open class C58CorridorViewModel(
     // Inspected Cell & Feature Selection
     private val _inspectedCell = MutableStateFlow(
         repo.inspectAtUtm(
-            if (dataset.isHighland) 251_000.0 else 198_200.0,
-            if (dataset.isHighland) 9_853_500.0 else 9_789_600.0
+            when (dataset) {
+                CorridorDatasetId.LANGATA_NAIROBI -> 251_000.0
+                CorridorDatasetId.A8_MOMBASA_MALABA -> 574_700.0
+                CorridorDatasetId.C58_MAGADI -> 198_200.0
+            },
+            when (dataset) {
+                CorridorDatasetId.LANGATA_NAIROBI -> 9_853_500.0
+                CorridorDatasetId.A8_MOMBASA_MALABA -> 9_551_500.0
+                CorridorDatasetId.C58_MAGADI -> 9_789_600.0
+            }
         )
     )
     val inspectedCell: StateFlow<C58InspectedCell> = _inspectedCell.asStateFlow()
@@ -177,8 +204,8 @@ open class C58CorridorViewModel(
                 _baselineBundle.value = binaryBundle
                 _lakeLevelAslM.value = binaryBundle.metadata.lakeLevelAslM
                 _extractionState.value = C58ExtractionUiState.Ready(binaryBundle, isFromCache = true)
-                val defaultSec = if (dataset.isHighland) {
-                    0
+                val defaultSec = if (dataset == CorridorDatasetId.A8_MOMBASA_MALABA || dataset.isHighland) {
+                    1
                 } else if (binaryBundle.houses.any { it.sectorIndex == 1 }) {
                     1
                 } else {
@@ -194,7 +221,6 @@ open class C58CorridorViewModel(
                 )
             }
             refreshRasterOverlay()
-            rebuild3dScene()
         }
     }
 
@@ -203,12 +229,13 @@ open class C58CorridorViewModel(
     }
 
     fun selectSector(sectorIndex: Int) {
-        _selectedSector.value = sectorIndex.coerceIn(0, 10)
         val bundle = activeBundle()
+        val maxSec = bundle.sectors.size.coerceAtLeast(10)
+        _selectedSector.value = sectorIndex.coerceIn(0, maxSec)
         fitSectorCamera(_selectedSector.value, bundle)
         _inspectedCell.value = repo.inspectAtUtm(_viewCenterUtmE.value, _viewCenterUtmN.value)
         refreshRasterOverlay()
-        if (_terrain3dMode.value == "SECTOR_RIBBON" || _activeSubView.value != C58SubView.MAP_2D) {
+        if (_activeSubView.value == C58SubView.TERRAIN_3D || _activeSubView.value == C58SubView.SPLIT_VIEW) {
             rebuild3dScene()
         }
     }
@@ -226,7 +253,7 @@ open class C58CorridorViewModel(
             _viewCenterUtmE.value = (minE + maxE) * 0.5
             _viewCenterUtmN.value = (minN + maxN) * 0.5
             val spanNeeded = max(maxE - minE, (maxN - minN) / aspect) * 1.08
-            _viewWidthM.value = spanNeeded.toFloat().coerceIn(5000f, 165_000f)
+            _viewWidthM.value = spanNeeded.toFloat().coerceIn(5000f, 1_250_000f)
         } else {
             val sec = bundle.sectors.getOrNull(sectorIndex - 1) ?: return
             val s0 = sec.startChainageM
@@ -267,22 +294,30 @@ open class C58CorridorViewModel(
             _viewCenterUtmE.value = (minE + maxE) * 0.5
             _viewCenterUtmN.value = (minN + maxN) * 0.5
             val spanNeeded = max(maxE - minE, (maxN - minN) / aspect) * 1.10
-            _viewWidthM.value = spanNeeded.toFloat().coerceIn(3200f, 36_000f)
+            _viewWidthM.value = spanNeeded.toFloat().coerceIn(3200f, 360_000f)
         }
     }
 
     fun setLakeLevel(newLevelM: Float) {
-        val clamped = if (dataset.isHighland) newLevelM.coerceIn(1600f, 1950f) else newLevelM.coerceIn(590f, 645f)
+        val clamped = when (dataset) {
+            CorridorDatasetId.LANGATA_NAIROBI -> newLevelM.coerceIn(1600f, 1950f)
+            CorridorDatasetId.A8_MOMBASA_MALABA -> newLevelM.coerceIn(-2f, 15f)
+            CorridorDatasetId.C58_MAGADI -> newLevelM.coerceIn(590f, 645f)
+        }
         _lakeLevelAslM.value = clamped
         repo.syncLakeLevelToCpp(clamped, activeBundle().waterPolygons)
         _inspectedCell.value = repo.inspectAtUtm(_inspectedCell.value.utmEast, _inspectedCell.value.utmNorth)
         refreshRasterOverlay()
-        rebuild3dScene()
+        if (_activeSubView.value == C58SubView.TERRAIN_3D || _activeSubView.value == C58SubView.SPLIT_VIEW) {
+            rebuild3dScene()
+        }
     }
 
     fun setVerticalExaggeration(v: Float) {
         _verticalExaggeration.value = v.coerceIn(0.8f, 5.0f)
-        rebuild3dScene()
+        if (_activeSubView.value == C58SubView.TERRAIN_3D || _activeSubView.value == C58SubView.SPLIT_VIEW) {
+            rebuild3dScene()
+        }
     }
 
     fun setSubView(view: C58SubView) {
@@ -322,7 +357,7 @@ open class C58CorridorViewModel(
     fun zoom2D(factor: Float) {
         if (factor <= 0f) return
         pinnedFitSector = null
-        _viewWidthM.value = (_viewWidthM.value / factor).coerceIn(12f, 165_000f)
+        _viewWidthM.value = (_viewWidthM.value / factor).coerceIn(12f, 1_250_000f)
         refreshRasterOverlay()
     }
 
@@ -331,7 +366,7 @@ open class C58CorridorViewModel(
             selectSector(0)
         } else {
             pinnedFitSector = null
-            _viewWidthM.value = widthMeters.coerceIn(12f, 165_000f)
+            _viewWidthM.value = widthMeters.coerceIn(12f, 1_250_000f)
             refreshRasterOverlay()
         }
     }
@@ -340,13 +375,13 @@ open class C58CorridorViewModel(
         pinnedFitSector = null
         _viewCenterUtmE.value = utmE
         _viewCenterUtmN.value = utmN
-        _viewWidthM.value = targetWidthM.coerceIn(12f, 165_000f)
+        _viewWidthM.value = targetWidthM.coerceIn(12f, 1_250_000f)
         _inspectedCell.value = repo.inspectAtUtm(utmE, utmN)
         if (switchToMap && _activeSubView.value == C58SubView.DATA_COORDS) {
             _activeSubView.value = C58SubView.MAP_2D
         }
         refreshRasterOverlay()
-        if (_terrain3dMode.value == "WINDOW_1M" || _activeSubView.value != C58SubView.MAP_2D) {
+        if (_activeSubView.value == C58SubView.TERRAIN_3D || _activeSubView.value == C58SubView.SPLIT_VIEW) {
             rebuild3dScene()
         }
     }
@@ -387,8 +422,10 @@ open class C58CorridorViewModel(
             _selectedRoad.value = findNearestRoad(bundle.roads, utmE, utmN, hitRadiusM)
         }
 
-        if (_terrain3dMode.value == "WINDOW_1M") {
-            rebuild3dScene()
+        if (_activeSubView.value == C58SubView.TERRAIN_3D || _activeSubView.value == C58SubView.SPLIT_VIEW) {
+            if (_terrain3dMode.value == "WINDOW_1M") {
+                rebuild3dScene()
+            }
         }
     }
 
@@ -505,8 +542,8 @@ open class C58CorridorViewModel(
                 val minN = _viewCenterUtmN.value - hM * 0.5
                 val maxN = _viewCenterUtmN.value + hM * 0.5
 
-                val cols = 96
-                val rows = (cols * _canvasAspect.value).roundToInt().coerceIn(48, 136)
+                val cols = 120
+                val rows = (cols * _canvasAspect.value).roundToInt().coerceIn(56, 158)
                 val data = NativeEngineBridge.nativeSampleC58UtmRaster(dataset.corridorId, minE, maxE, minN, maxN, cols, rows)
                 if (data.size >= cols * rows * 4) {
                     var minEl = Float.MAX_VALUE
@@ -694,16 +731,21 @@ open class C58CorridorViewModel(
         val symbolsOut = ArrayList<TerrainRoadSymbol3D>()
         val bridgesOut = ArrayList<TerrainBridge3D>()
         val halfWin = 33.5
+        val sectorIds = bundle.sectors.map { it.index }.ifEmpty { (1..10).toList() }
         val candidateRoads = bundle.roads
             .filter { sectorFilter == null || it.midCoord.chainageM in (sStartM - 400.0)..(sEndM + 400.0) }
             .let { list ->
                 val roadComparator = compareByDescending<C58ExtractedRoad> { it.osmId == selectedRoadId }
-                    .thenByDescending { it.highwayType in setOf("trunk", "primary", "secondary", "tertiary") || it.ref.isNotBlank() || it.isBridge }
+                    .thenByDescending {
+                        it.highwayType in setOf("motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "tertiary") ||
+                            it.ref.isNotBlank() || it.isBridge
+                    }
                     .thenByDescending { it.lengthM }
                 if (!isWindow && list.size > 450) {
                     if (sectorFilter == null) {
-                        (1..10).flatMap { sec ->
-                            list.filter { it.sectorIndex == sec }.sortedWith(roadComparator).take(45)
+                        val perSec = (450 / sectorIds.size.coerceAtLeast(1)).coerceIn(25, 45)
+                        sectorIds.flatMap { sec ->
+                            list.filter { it.sectorIndex == sec }.sortedWith(roadComparator).take(perSec)
                         }
                     } else {
                         list.sortedWith(roadComparator).take(450)
@@ -711,7 +753,7 @@ open class C58CorridorViewModel(
                 } else list
             }
         for (road in candidateRoads) {
-            val isPrimary = road.highwayType in setOf("trunk", "primary", "secondary", "tertiary")
+            val isPrimary = road.highwayType in setOf("motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "tertiary")
             val isSel = road.osmId == selectedRoadId
             if (road.isBridge && road.nodes.size >= 2) {
                 val visible = if (isWindow) {
@@ -785,7 +827,12 @@ open class C58CorridorViewModel(
                             road.name.contains("Magadi Road", ignoreCase = true) ||
                             road.name.contains("Langata Road", ignoreCase = true) ||
                             road.name.contains("Lang'ata Road", ignoreCase = true) ||
-                            road.name.equals("C58", ignoreCase = true) -> symbolsOut.add(
+                            road.name.contains("Mombasa Road", ignoreCase = true) ||
+                            road.name.contains("Expressway", ignoreCase = true) ||
+                            road.name.contains("Waiyaki", ignoreCase = true) ||
+                            road.name.contains("Uhuru Highway", ignoreCase = true) ||
+                            road.name.equals("C58", ignoreCase = true) ||
+                            road.name.equals("A8", ignoreCase = true) -> symbolsOut.add(
                             TerrainRoadSymbol3D(
                                 mx, my + 0.15f, mz, dx / dLen, dz / dLen,
                                 road.ref.ifBlank { dataset.routeCode },
@@ -829,8 +876,9 @@ open class C58CorridorViewModel(
             val filtered = extrudableHouses
                 .filter { sectorFilter == null || it.centroid.chainageM in (sStartM - 300.0)..(sEndM + 300.0) }
             if (sectorFilter == null) {
-                (1..10).flatMap { sec ->
-                    filtered.filter { it.sectorIndex == sec }.sortedWith(houseComparator).take(40)
+                val perSec = (400 / sectorIds.size.coerceAtLeast(1)).coerceIn(24, 40)
+                sectorIds.flatMap { sec ->
+                    filtered.filter { it.sectorIndex == sec }.sortedWith(houseComparator).take(perSec)
                 }
             } else {
                 filtered.sortedWith(houseComparator).take(400)
@@ -953,3 +1001,4 @@ open class C58CorridorViewModel(
 
 class LangataRoadViewModel(application: Application) :
     C58CorridorViewModel(application, CorridorDatasetId.LANGATA_NAIROBI)
+

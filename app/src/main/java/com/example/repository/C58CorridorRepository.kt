@@ -5,6 +5,8 @@ import com.example.engine.NativeEngineBridge
 import com.example.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.InputStream
@@ -132,7 +134,7 @@ class C58CorridorRepository(
         val (lat, lon) = utm37SToLatLon(utmE, utmN)
         val (ch, off, inside) = projectUtm(utmE, utmN, cachedRibbon, cachedSummary)
         val elev = baselineProfileElev(ch, off, dataset)
-        val isBasinWater = !dataset.isHighland && elev <= 602.5f
+        val isBasinWater = dataset == CorridorDatasetId.C58_MAGADI && elev <= 602.5f
         return C58InspectedCell(
             lat = lat,
             lon = lon,
@@ -180,14 +182,29 @@ class C58CorridorRepository(
         } else {
             cachedCenterlineLatLon
         }
+        val minEl = when (dataset) {
+            CorridorDatasetId.LANGATA_NAIROBI -> 1645f
+            CorridorDatasetId.A8_MOMBASA_MALABA -> 0f
+            CorridorDatasetId.C58_MAGADI -> 596f
+        }
+        val maxEl = when (dataset) {
+            CorridorDatasetId.LANGATA_NAIROBI -> 1905f
+            CorridorDatasetId.A8_MOMBASA_MALABA -> 2780f
+            CorridorDatasetId.C58_MAGADI -> 1820f
+        }
+        val meanEl = when (dataset) {
+            CorridorDatasetId.LANGATA_NAIROBI -> 1770f
+            CorridorDatasetId.A8_MOMBASA_MALABA -> 1150f
+            CorridorDatasetId.C58_MAGADI -> 1240f
+        }
         return C58CorridorBundle(
             summary = summary,
             metadata = C58CorridorMetadata(
                 routeName = dataset.routeName,
                 lakeLevelAslM = dataset.defaultLakeLevelAslM,
-                elevMinM = if (dataset.isHighland) 1645f else 596f,
-                elevMaxM = if (dataset.isHighland) 1905f else 1820f,
-                elevMeanM = if (dataset.isHighland) 1770f else 1240f,
+                elevMinM = minEl,
+                elevMaxM = maxEl,
+                elevMeanM = meanEl,
                 isBinaryServed = false
             ),
             centerlineLatLon = centerline,
@@ -201,7 +218,123 @@ class C58CorridorRepository(
         )
     }
 
+    private val a8SegmentLru = object : LinkedHashMap<Int, C58CorridorBundle>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, C58CorridorBundle>?): Boolean = size > 3
+    }
+    private val a8LruLock = Any()
+
+    private fun openAssetTextWithFallback(assetPath: String): String? {
+        val paths = listOf(assetPath, "terrain_grid/" + assetPath.substringAfterLast('/'), assetPath.substringAfterLast('/'))
+        for (p in paths) {
+            try {
+                return context.assets.open(p).bufferedReader().use { it.readText() }
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
+    private fun readSegmentBytes(assetPath: String): ByteArray? {
+        val pathsToTry = listOf(
+            assetPath,
+            "terrain_grid/" + assetPath.substringAfterLast('/'),
+            assetPath.substringAfterLast('/')
+        )
+        for (p in pathsToTry) {
+            try {
+                context.assets.open(p).use { return it.readBytes() }
+            } catch (_: Throwable) {}
+        }
+        android.util.Log.w("C58Repo", "A8 segment asset not found: $assetPath")
+        return null
+    }
+
+    suspend fun loadA8Skeleton(): A8CorridorSkeleton? = withContext(Dispatchers.IO) {
+        val manifestText = openAssetTextWithFallback(dataset.binaryAssetPath)
+            ?: throw IllegalStateException("Missing manifest: assets/${dataset.binaryAssetPath}")
+        val manifest = parseA8ManifestJson(manifestText)
+        if (manifest.segments.isEmpty()) {
+            throw IllegalStateException("Manifest has 0 segments: ${dataset.binaryAssetPath}")
+        }
+        val skeleton = buildA8SkeletonFromStream(
+            manifest = manifest,
+            readSegment = { seg -> readSegmentBytes(seg.assetPath) },
+            dataset = dataset
+        ) ?: throw IllegalStateException("No readable A8 binary segment files found in assets/terrain_grid")
+
+        cachedCenterlineLatLon = skeleton.baseBundle.centerlineLatLon
+        cachedRibbon = skeleton.baseBundle.ribbon
+        cachedSummary = skeleton.baseBundle.summary
+        syncBundleToCpp(skeleton.baseBundle, ByteArray(0))
+        skeleton
+    }
+
+    suspend fun loadA8WindowBundle(
+        skeleton: A8CorridorSkeleton,
+        viewMinE: Double,
+        viewMaxE: Double,
+        viewMinN: Double,
+        viewMaxN: Double,
+        viewCenterE: Double,
+        viewCenterN: Double,
+        selectedSector: Int,
+        maxSegments: Int = 3
+    ): A8WindowLoadResult = withContext(Dispatchers.IO) {
+        val desiredIndices = selectA8SegmentsForViewport(
+            skeleton = skeleton,
+            viewMinE = viewMinE,
+            viewMaxE = viewMaxE,
+            viewMinN = viewMinN,
+            viewMaxN = viewMaxN,
+            viewCenterE = viewCenterE,
+            viewCenterN = viewCenterN,
+            selectedSector = selectedSector,
+            maxSegments = maxSegments
+        )
+
+        val segBundles = ArrayList<C58CorridorBundle>(desiredIndices.size)
+        for (segIdx in desiredIndices) {
+            val meta = skeleton.segments.firstOrNull { it.entry.index == segIdx } ?: continue
+            val cached = synchronized(a8LruLock) { a8SegmentLru[segIdx] }
+            val parsed = if (cached != null) {
+                cached
+            } else {
+                val bytes = readSegmentBytes(meta.entry.assetPath) ?: continue
+                parseBinaryBytes(bytes, dataset, chainageOffsetM = meta.chainageOffsetM).also { b ->
+                    synchronized(a8LruLock) { a8SegmentLru[segIdx] = b }
+                }
+            }
+            segBundles.add(parsed)
+        }
+
+        val composed = composeA8WindowBundle(skeleton, segBundles)
+        syncBundleFootprintsOnlyToCpp(composed)
+        A8WindowLoadResult(
+            bundle = composed,
+            activeSegmentIndices = desiredIndices
+        )
+    }
+
     suspend fun loadBinaryAssetBundle(): C58CorridorBundle? = withContext(Dispatchers.IO) {
+        if (dataset.binaryAssetPath.endsWith(".json")) {
+            val skeleton = loadA8Skeleton() ?: return@withContext null
+            val sec1 = skeleton.baseBundle.sectors.firstOrNull()
+            val maxM = sec1?.endChainageM ?: 35_000.0
+            val firstSegs = skeleton.segments.filter { it.chainageOffsetM <= maxM }.take(2)
+            val viewE = firstSegs.firstOrNull()?.centerUtmE ?: skeleton.baseBundle.summary.minUtmEast
+            val viewN = firstSegs.firstOrNull()?.centerUtmN ?: skeleton.baseBundle.summary.minUtmNorth
+            return@withContext loadA8WindowBundle(
+                skeleton = skeleton,
+                viewMinE = viewE - 20_000.0,
+                viewMaxE = viewE + 20_000.0,
+                viewMinN = viewN - 20_000.0,
+                viewMaxN = viewN + 20_000.0,
+                viewCenterE = viewE,
+                viewCenterN = viewN,
+                selectedSector = 1,
+                maxSegments = 2
+            ).bundle
+        }
+
         val bytes = try {
             context.assets.open(dataset.binaryAssetPath).use { it.readBytes() }
         } catch (_: Throwable) {
@@ -224,6 +357,55 @@ class C58CorridorRepository(
         return bundle
     }
 
+    private fun syncBundleFootprintsOnlyToCpp(bundle: C58CorridorBundle) {
+        if (!NativeEngineBridge.isLoaded()) return
+        var totalRoadSegDoubles = 0
+        for (road in bundle.roads) {
+            if (road.nodes.size >= 2) totalRoadSegDoubles += (road.nodes.size - 1) * 5
+        }
+        val roadSegs = DoubleArray(totalRoadSegDoubles)
+        var rIdx = 0
+        for (road in bundle.roads) {
+            val hw = max(road.widthM.toDouble() * 0.5, 1.5)
+            for (i in 0 until road.nodes.size - 1) {
+                val p0 = road.nodes[i]
+                val p1 = road.nodes[i + 1]
+                roadSegs[rIdx++] = p0.utmEast
+                roadSegs[rIdx++] = p0.utmNorth
+                roadSegs[rIdx++] = p1.utmEast
+                roadSegs[rIdx++] = p1.utmNorth
+                roadSegs[rIdx++] = hw
+            }
+        }
+        var houseRectCount = 0
+        for (h in bundle.houses) {
+            if (h.polygon.size >= 3 && !(h.footprintAreaM2 > 18_000f && h.levels <= 1)) {
+                houseRectCount++
+            }
+        }
+        val houseRects = DoubleArray(houseRectCount * 4)
+        var hIdx = 0
+        for (h in bundle.houses) {
+            if (h.polygon.size < 3 || (h.footprintAreaM2 > 18_000f && h.levels <= 1)) continue
+            var minE = Double.MAX_VALUE
+            var maxE = -Double.MAX_VALUE
+            var minN = Double.MAX_VALUE
+            var maxN = -Double.MAX_VALUE
+            for (pt in h.polygon) {
+                if (pt.utmEast < minE) minE = pt.utmEast
+                if (pt.utmEast > maxE) maxE = pt.utmEast
+                if (pt.utmNorth < minN) minN = pt.utmNorth
+                if (pt.utmNorth > maxN) maxN = pt.utmNorth
+            }
+            houseRects[hIdx++] = minE
+            houseRects[hIdx++] = minN
+            houseRects[hIdx++] = maxE
+            houseRects[hIdx++] = maxN
+        }
+        NativeEngineBridge.nativeSetC58Footprints(dataset.corridorId, roadSegs, houseRects)
+        syncLakeLevelToCpp(bundle.metadata.lakeLevelAslM, bundle.waterPolygons)
+    }
+
     private fun syncBundleToCpp(bundle: C58CorridorBundle, rawBytes: ByteArray) {
         if (!NativeEngineBridge.isLoaded()) return
         if (bundle.centerlineLatLon.size >= 2) {
@@ -237,40 +419,10 @@ class C58CorridorRepository(
         bundle.demGrid?.let { dem ->
             NativeEngineBridge.nativeSetC58DemGrid(dataset.corridorId, dem.uCols, dem.vRows, dem.elevationsM)
         }
-        val roadSegs = ArrayList<Double>(bundle.roads.size * 10)
-        for (road in bundle.roads) {
-            val hw = max(road.widthM.toDouble() * 0.5, 1.5)
-            for (i in 0 until road.nodes.size - 1) {
-                val p0 = road.nodes[i]
-                val p1 = road.nodes[i + 1]
-                roadSegs.add(p0.utmEast)
-                roadSegs.add(p0.utmNorth)
-                roadSegs.add(p1.utmEast)
-                roadSegs.add(p1.utmNorth)
-                roadSegs.add(hw)
-            }
+        syncBundleFootprintsOnlyToCpp(bundle)
+        if (rawBytes.isNotEmpty()) {
+            NativeEngineBridge.nativeParseBuildingsFromBinary(rawBytes, true)
         }
-        val houseRects = ArrayList<Double>(bundle.houses.size * 4)
-        for (h in bundle.houses) {
-            if (h.polygon.size < 3 || (h.footprintAreaM2 > 18_000f && h.levels <= 1)) continue
-            var minE = Double.MAX_VALUE
-            var maxE = -Double.MAX_VALUE
-            var minN = Double.MAX_VALUE
-            var maxN = -Double.MAX_VALUE
-            for (pt in h.polygon) {
-                if (pt.utmEast < minE) minE = pt.utmEast
-                if (pt.utmEast > maxE) maxE = pt.utmEast
-                if (pt.utmNorth < minN) minN = pt.utmNorth
-                if (pt.utmNorth > maxN) maxN = pt.utmNorth
-            }
-            houseRects.add(minE)
-            houseRects.add(minN)
-            houseRects.add(maxE)
-            houseRects.add(maxN)
-        }
-        NativeEngineBridge.nativeSetC58Footprints(dataset.corridorId, roadSegs.toDoubleArray(), houseRects.toDoubleArray())
-        syncLakeLevelToCpp(bundle.metadata.lakeLevelAslM, bundle.waterPolygons)
-        NativeEngineBridge.nativeParseBuildingsFromBinary(rawBytes, true)
     }
 
     fun exportGeoJson(bundle: C58CorridorBundle): JSONObject {
@@ -514,6 +666,58 @@ class C58CorridorRepository(
         return root
     }
 
+    data class A8SegmentEntry(
+        val index: Int,
+        val label: String,
+        val title: String,
+        val assetPath: String,
+        val byteSize: Long,
+        val startKm: Double,
+        val endKm: Double,
+        val lengthKm: Double,
+        val sectorIds: List<Int> = emptyList(),
+        val roadCount: Int = 0,
+        val houseCount: Int = 0,
+        val waterCount: Int = 0,
+        val waterwayCount: Int = 0,
+        val poiCount: Int = 0
+    )
+
+    data class A8CorridorManifest(
+        val corridorName: String,
+        val totalLengthKm: Double,
+        val sections: List<C58SectorSpec>,
+        val segments: List<A8SegmentEntry>
+    )
+
+    data class A8SegmentIndexEntry(
+        val entry: A8SegmentEntry,
+        val chainageOffsetM: Double,
+        val endChainageOffsetM: Double,
+        val minUtmE: Double,
+        val maxUtmE: Double,
+        val minUtmN: Double,
+        val maxUtmN: Double,
+        val centerUtmE: Double,
+        val centerUtmN: Double
+    )
+
+    data class A8CorridorSkeleton(
+        val manifest: A8CorridorManifest,
+        val segments: List<A8SegmentIndexEntry>,
+        val baseBundle: C58CorridorBundle,
+        val totalManifestRoads: Int,
+        val totalManifestHouses: Int,
+        val totalManifestPois: Int,
+        val totalManifestWaters: Int,
+        val totalManifestWaterways: Int
+    )
+
+    data class A8WindowLoadResult(
+        val bundle: C58CorridorBundle,
+        val activeSegmentIndices: List<Int>
+    )
+
     companion object {
         const val BINARY_ASSET_PATH = "terrain_grid/c58_corridor_3km.bin"
         const val LANGATA_BINARY_ASSET_PATH = "terrain_grid/langata_road_3km.bin"
@@ -557,6 +761,30 @@ class C58CorridorRepository(
             -1.30483 to 36.82625
         )
 
+        private val DEFAULT_A8_ANCHORS = arrayOf(
+            -4.0585 to 39.6726,
+            -3.9970 to 39.5600,
+            -3.8610 to 39.4740,
+            -3.6630 to 39.0600,
+            -3.3960 to 38.5560,
+            -2.6890 to 38.1670,
+            -2.4160 to 37.9670,
+            -2.0780 to 37.4690,
+            -1.4720 to 36.9930,
+            -1.3450 to 36.8980,
+            -1.2880 to 36.8200,
+            -1.2460 to 36.7350,
+            -1.1130 to 36.6470,
+            -0.7160 to 36.4320,
+            -0.4950 to 36.3180,
+            -0.2830 to 36.0710,
+            0.0560 to 35.6750,
+            0.5140 to 35.2690,
+            0.6140 to 34.7720,
+            0.5690 to 34.5580,
+            0.6360 to 34.2706
+        )
+
         private val SECTOR_TITLES = arrayOf(
             "Magadi Town -> Magadi North",
             "Magadi North -> Ol Keju Nero",
@@ -583,6 +811,19 @@ class C58CorridorRepository(
             "Nyayo -> Lusaka Roundabout"
         )
 
+        private val A8_SECTION_TITLES = arrayOf(
+            "Mombasa Island -> Miritini & Mariakani",
+            "Mariakani -> Samburu & Mackinnon Rd",
+            "Voi -> Tsavo River Corridor",
+            "Mtito Andei -> Kibwezi",
+            "Emali -> Athi River & Mlolongo",
+            "JKIA -> Nairobi Expressway (A8/E)",
+            "Waiyaki Way -> Limuru Escarpment",
+            "Naivasha -> Gilgil & Nakuru",
+            "Timboroa -> Eldoret Bypass (A8 North)",
+            "Webuye -> Bungoma & Malaba Border"
+        )
+
         private fun catmullRom(p0: Double, p1: Double, p2: Double, p3: Double, t: Double): Double {
             val t2 = t * t
             val t3 = t2 * t
@@ -595,7 +836,11 @@ class C58CorridorRepository(
         }
 
         fun defaultCenterlineLatLon(dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI): List<Pair<Double, Double>> {
-            val anchors = if (dataset == CorridorDatasetId.LANGATA_NAIROBI) DEFAULT_LANGATA_ANCHORS else DEFAULT_ANCHORS
+            val anchors = when (dataset) {
+                CorridorDatasetId.LANGATA_NAIROBI -> DEFAULT_LANGATA_ANCHORS
+                CorridorDatasetId.A8_MOMBASA_MALABA -> DEFAULT_A8_ANCHORS
+                CorridorDatasetId.C58_MAGADI -> DEFAULT_ANCHORS
+            }
             val n = anchors.size
             val out = ArrayList<Pair<Double, Double>>((n - 1) * 5 + 1)
             for (i in 0 until n - 1) {
@@ -652,7 +897,7 @@ class C58CorridorRepository(
                         (61.0 - 58.0 * tVal + tVal * tVal + 600.0 * cVal - 330.0 * WGS84_EP2) * a6 / 720.0
                     )
                 )
-            val northing = if (lat < 0.0) 10000000.0 + northingRaw else northingRaw
+            val northing = 10000000.0 + northingRaw
             return easting to northing
         }
 
@@ -828,11 +1073,26 @@ class C58CorridorRepository(
             offsetM: Float,
             dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI
         ): Float {
-            if (dataset.isHighland) {
+            if (dataset == CorridorDatasetId.LANGATA_NAIROBI) {
                 val km = (chainageM / 1000.0).coerceIn(0.0, 18.0)
                 val roadElev = 1835.0 - km * 10.2
                 val offFactor = (offsetM / 1500.0) * -22.0
                 return (roadElev + offFactor).toFloat()
+            }
+            if (dataset == CorridorDatasetId.A8_MOMBASA_MALABA) {
+                val km = (chainageM / 1000.0).coerceIn(0.0, 960.0)
+                val roadElev = when {
+                    km < 55.0 -> 8.0 + (km / 55.0) * 195.0
+                    km < 165.0 -> 203.0 + ((km - 55.0) / 110.0) * 395.0
+                    km < 340.0 -> 598.0 + ((km - 165.0) / 175.0) * 320.0
+                    km < 475.0 -> 918.0 + ((km - 340.0) / 135.0) * 740.0
+                    km < 535.0 -> 1658.0 + ((km - 475.0) / 60.0) * 620.0
+                    km < 660.0 -> 2278.0 - ((km - 535.0) / 125.0) * 510.0
+                    km < 755.0 -> 1768.0 + ((km - 660.0) / 95.0) * 950.0
+                    km < 810.0 -> 2718.0 - ((km - 755.0) / 55.0) * 630.0
+                    else -> 2088.0 - ((km - 810.0) / 150.0) * 920.0
+                }
+                return (roadElev + (abs(offsetM) / 1500.0) * 12.0).toFloat()
             }
             val km = (chainageM / 1000.0).coerceIn(0.0, 105.0)
             val roadElev = when {
@@ -861,15 +1121,26 @@ class C58CorridorRepository(
             dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI
         ): List<C58SectorSpec> {
             val safeTotal = totalLengthM.coerceAtLeast(10_000.0)
-            val titles = if (dataset == CorridorDatasetId.LANGATA_NAIROBI) LANGATA_SECTOR_TITLES else SECTOR_TITLES
+            val titles = when (dataset) {
+                CorridorDatasetId.LANGATA_NAIROBI -> LANGATA_SECTOR_TITLES
+                CorridorDatasetId.A8_MOMBASA_MALABA -> A8_SECTION_TITLES
+                CorridorDatasetId.C58_MAGADI -> SECTOR_TITLES
+            }
             return List(10) { i ->
                 val startM = (i * safeTotal) / 10.0
                 val endM = ((i + 1) * safeTotal) / 10.0
                 val sKm = (startM / 1000.0).roundToInt()
                 val eKm = (endM / 1000.0).roundToInt()
+                val shortLbl = if (dataset == CorridorDatasetId.A8_MOMBASA_MALABA && i == 5) {
+                    "S6 A8/E ($sKm-${eKm}km)"
+                } else if (dataset == CorridorDatasetId.A8_MOMBASA_MALABA && i == 8) {
+                    "S9 A8N ($sKm-${eKm}km)"
+                } else {
+                    "S${i + 1} ($sKm-${eKm}km)"
+                }
                 C58SectorSpec(
                     index = i + 1,
-                    shortLabel = "S${i + 1} ($sKm-${eKm}km)",
+                    shortLabel = shortLbl,
                     title = titles.getOrElse(i) { "Sector ${i + 1}" },
                     startChainageM = startM,
                     endChainageM = endM
@@ -885,9 +1156,21 @@ class C58CorridorRepository(
             return String(bytes, Charsets.UTF_8)
         }
 
+        private fun skipString(buf: ByteBuffer) {
+            val len = buf.short.toInt() and 0xFFFF
+            if (len > 0) buf.position(buf.position() + len)
+        }
+
+        private fun readPooledString(buf: ByteBuffer, pool: HashMap<String, String>): String {
+            val s = readString(buf)
+            if (s.isEmpty() || s.length > 48) return s
+            return pool.getOrPut(s) { s }
+        }
+
         fun parseBinaryBytes(
             bytes: ByteArray,
-            dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI
+            dataset: CorridorDatasetId = CorridorDatasetId.C58_MAGADI,
+            chainageOffsetM: Double = 0.0
         ): C58CorridorBundle {
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             val magic = ByteArray(4)
@@ -919,12 +1202,16 @@ class C58CorridorRepository(
             val centerline = List(clCount) { buf.double to buf.double }
             val ribbon = buildRibbonFromCenterline(centerline)
             val summary = computeSummary(centerline, ribbon)
-            val effectiveDataset = if (routeName.contains("Lang", ignoreCase = true) || elevMinM >= 750f) {
-                CorridorDatasetId.LANGATA_NAIROBI
-            } else {
-                dataset
+            val effectiveDataset = when {
+                routeName.contains("A8", ignoreCase = true) ||
+                    routeName.contains("Expressway", ignoreCase = true) ||
+                    (routeName.contains("Mombasa", ignoreCase = true) && routeName.contains("Malaba", ignoreCase = true)) ->
+                    CorridorDatasetId.A8_MOMBASA_MALABA
+                routeName.contains("Lang", ignoreCase = true) ->
+                    CorridorDatasetId.LANGATA_NAIROBI
+                else -> dataset
             }
-            val sectors = buildSectorSpecsFromLength(summary.totalLengthM, effectiveDataset)
+            val fallbackSectors = buildSectorSpecsFromLength(summary.totalLengthM, effectiveDataset)
 
             val demSrcName = readString(buf)
             val uCols = buf.int
@@ -948,7 +1235,9 @@ class C58CorridorRepository(
                 meanElevM = dMean
             )
 
-            fun readPt4(): C58Coord {
+            val strPool = HashMap<String, String>(128)
+
+            fun readPt4(addChainageOffset: Boolean = false): C58Coord {
                 val dE = buf.float
                 val dN = buf.float
                 val ch = buf.float
@@ -961,7 +1250,7 @@ class C58CorridorRepository(
                     lon = lon,
                     utmEast = ue,
                     utmNorth = un,
-                    chainageM = ch.toDouble(),
+                    chainageM = if (addChainageOffset) ch.toDouble() + chainageOffsetM else ch.toDouble(),
                     lateralOffsetM = off,
                     insideCorridor = abs(off) <= 1505.0f
                 )
@@ -974,9 +1263,9 @@ class C58CorridorRepository(
             for (i in 0 until roadCount) {
                 val wid = buf.long
                 val rawRname = readString(buf)
-                val ref = readString(buf)
-                val htype = readString(buf)
-                val surface = readString(buf)
+                val ref = readPooledString(buf, strPool)
+                val htype = readPooledString(buf, strPool)
+                val surface = readPooledString(buf, strPool)
                 val rname = if (ref.isBlank() && (rawRname.startsWith("C58 ") || rawRname.startsWith("Langata Road ")) && rawRname.contains('#')) {
                     "Unnamed road #" + rawRname.substringAfter('#')
                 } else {
@@ -987,9 +1276,9 @@ class C58CorridorRepository(
                 val secIdx = buf.get().toInt() and 0xFF
                 val widthR = buf.float
                 val lengthM = buf.float
-                val midCoord = readPt4()
+                val midCoord = readPt4(addChainageOffset = true)
                 val ptCount = buf.short.toInt() and 0xFFFF
-                val nodes = List(ptCount) { readPt4() }
+                val nodes = if (ptCount == 0) emptyList() else List(ptCount) { readPt4() }
                 totalRoadLengthM += lengthM
                 roads.add(
                     C58ExtractedRoad(
@@ -1020,8 +1309,8 @@ class C58CorridorRepository(
             for (i in 0 until houseCount) {
                 val hid = buf.long
                 val hname = readString(buf)
-                val btype = readString(buf)
-                val amenity = readString(buf)
+                val btype = readPooledString(buf, strPool)
+                val amenity = readPooledString(buf, strPool)
                 val levels = (buf.get().toInt() and 0xFF).coerceAtLeast(1)
                 val secIdx = buf.get().toInt() and 0xFF
                 val heightM = buf.float
@@ -1030,9 +1319,9 @@ class C58CorridorRepository(
                 val perimM = buf.float
                 @Suppress("UNUSED_VARIABLE")
                 val latOffHdr = buf.float
-                val centroid = readPt4()
+                val centroid = readPt4(addChainageOffset = true)
                 val ptCount = buf.short.toInt() and 0xFFFF
-                val poly = List(ptCount) { readPt4() }
+                val poly = if (ptCount == 0) emptyList() else List(ptCount) { readPt4() }
 
                 var floorH = if (levels > 0) heightM / levels else heightM
                 var shapeType = "RECTANGULAR"
@@ -1068,10 +1357,10 @@ class C58CorridorRepository(
                     roofPitchDeg = buf.float
                     wwr = buf.float
                     parentId = buf.long
-                    parentName = readString(buf)
+                    parentName = readPooledString(buf, strPool)
                     fenceHeightM = buf.float
                     val fencePtCount = buf.short.toInt() and 0xFFFF
-                    val fPts = List(fencePtCount) { readPt4() }
+                    val fPts = if (fencePtCount == 0) emptyList() else List(fencePtCount) { readPt4() }
                     gateWidthM = buf.float
                     gateAngleRad = buf.float
                     val gx = buf.float
@@ -1098,7 +1387,7 @@ class C58CorridorRepository(
                             lon = glon,
                             utmEast = gue,
                             utmNorth = gun,
-                            chainageM = gCh.toDouble(),
+                            chainageM = gCh.toDouble() + chainageOffsetM,
                             lateralOffsetM = gOff,
                             insideCorridor = abs(gOff) <= 1505.0f
                         )
@@ -1152,10 +1441,10 @@ class C58CorridorRepository(
             for (i in 0 until waterCount) {
                 val wid = buf.long
                 val wname = readString(buf)
-                val wtype = readString(buf)
+                val wtype = readPooledString(buf, strPool)
                 val meanElev = buf.float
                 val ptCount = buf.short.toInt() and 0xFFFF
-                val pts = List(ptCount) { readPt4() }
+                val pts = if (ptCount == 0) emptyList() else List(ptCount) { readPt4() }
                 waters.add(
                     C58WaterPolygon(
                         osmId = wid,
@@ -1173,10 +1462,10 @@ class C58CorridorRepository(
             for (i in 0 until poiCount) {
                 val nid = buf.long
                 val pname = readString(buf)
-                val cat = readString(buf)
+                val cat = readPooledString(buf, strPool)
                 val secIdx = buf.get().toInt() and 0xFF
                 val elevM = buf.float
-                val coord = readPt4()
+                val coord = readPt4(addChainageOffset = true)
                 pois.add(
                     C58ExtractedPoi(
                         osmId = nid,
@@ -1196,14 +1485,14 @@ class C58CorridorRepository(
                 for (i in 0 until wwCount) {
                     val wid = buf.long
                     val wname = readString(buf)
-                    val wtype = readString(buf)
+                    val wtype = readPooledString(buf, strPool)
                     val wflags = buf.get().toInt() and 0xFF
                     val secIdx = buf.get().toInt() and 0xFF
                     val wwidth = buf.float
                     val wlen = buf.float
-                    val midCoord = readPt4()
+                    val midCoord = readPt4(addChainageOffset = true)
                     val ptCount = buf.short.toInt() and 0xFFFF
-                    val wnodes = List(ptCount) { readPt4() }
+                    val wnodes = if (ptCount == 0) emptyList() else List(ptCount) { readPt4() }
                     list.add(
                         C58ExtractedWaterway(
                             osmId = wid,
@@ -1216,6 +1505,33 @@ class C58CorridorRepository(
                             isTunnel = (wflags and 2) != 0,
                             midCoord = midCoord,
                             nodes = wnodes
+                        )
+                    )
+                }
+                list
+            } else {
+                emptyList()
+            }
+
+            // Named Route Sections table (binary v4, e.g. Route A8 Nairobi Expressway A8/E & Eldoret Bypass)
+            val v4Sectors = if (version >= 4 && buf.remaining() >= 4) {
+                val secSpecCount = buf.int
+                val list = ArrayList<C58SectorSpec>(secSpecCount)
+                for (i in 0 until secSpecCount) {
+                    val sIdx = buf.short.toInt() and 0xFFFF
+                    val shortLbl = readString(buf)
+                    val title = readString(buf)
+                    val roadClass = readString(buf)
+                    val startCh = buf.double
+                    val endCh = buf.double
+                    list.add(
+                        C58SectorSpec(
+                            index = sIdx,
+                            shortLabel = shortLbl,
+                            title = title,
+                            startChainageM = startCh,
+                            endChainageM = endCh,
+                            roadClass = roadClass
                         )
                     )
                 }
@@ -1253,13 +1569,877 @@ class C58CorridorRepository(
                 metadata = metadata,
                 centerlineLatLon = centerline,
                 ribbon = ribbon,
-                sectors = sectors,
+                sectors = v4Sectors.ifEmpty { fallbackSectors },
                 demGrid = demGrid,
                 roads = roads,
                 houses = houses,
                 pois = pois,
                 waterPolygons = waters,
                 waterways = waterways
+            )
+        }
+
+        private val OVERVIEW_HIGHWAY_TYPES = setOf(
+            "motorway", "motorway_link",
+            "trunk", "trunk_link",
+            "primary", "primary_link",
+            "secondary", "secondary_link"
+        )
+
+        private val OVERVIEW_POI_CATEGORIES = setOf(
+            "city", "town", "suburb", "village", "hamlet", "quarter"
+        )
+
+        fun parseBinaryOverviewSegment(
+            bytes: ByteArray,
+            dataset: CorridorDatasetId = CorridorDatasetId.A8_MOMBASA_MALABA,
+            chainageOffsetM: Double = 0.0
+        ): C58CorridorBundle {
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val magic = ByteArray(4)
+            buf.get(magic)
+            require(magic.contentEquals("C58B".toByteArray(Charsets.US_ASCII))) {
+                "Invalid C58B binary header: ${String(magic, Charsets.US_ASCII)}"
+            }
+
+            val version = buf.short.toInt() and 0xFFFF
+            val liveClFlag = buf.short.toInt() and 0xFFFF
+            val refE = buf.double
+            val refN = buf.double
+
+            val routeName = readString(buf)
+            val extractedAtIso = readString(buf)
+            val osmSourceUrl = readString(buf)
+            val demSourceUrl = readString(buf)
+
+            val demResolutionM = buf.float
+            val lakeLevelAslM = buf.float
+            val elevMinM = buf.float
+            val elevMaxM = buf.float
+            val elevMeanM = buf.float
+
+            val secCount = buf.get().toInt() and 0xFF
+            val extractedSectors = List(secCount) { buf.get().toInt() and 0xFF }
+
+            val clCount = buf.int
+            val centerline = List(clCount) { buf.double to buf.double }
+            val ribbon = buildRibbonFromCenterline(centerline)
+            val summary = computeSummary(centerline, ribbon)
+            val fallbackSectors = buildSectorSpecsFromLength(summary.totalLengthM, dataset)
+
+            val demSrcName = readString(buf)
+            val uCols = buf.int
+            val vRows = buf.int
+            val demGridRes = buf.float
+            val dMin = buf.float
+            val dMax = buf.float
+            val dMean = buf.float
+            val demElevs = FloatArray(uCols * vRows)
+            for (i in demElevs.indices) demElevs[i] = buf.float
+            val demGrid = C58DemGrid(
+                source = demSrcName,
+                nativeResolutionM = demGridRes,
+                uCols = uCols,
+                vRows = vRows,
+                elevationsM = demElevs,
+                minElevM = dMin,
+                maxElevM = dMax,
+                meanElevM = dMean
+            )
+
+            val strPool = HashMap<String, String>(64)
+
+            fun readPt4(addChainageOffset: Boolean = false): C58Coord {
+                val dE = buf.float
+                val dN = buf.float
+                val ch = buf.float
+                val off = buf.float
+                val ue = refE + dE.toDouble()
+                val un = refN + dN.toDouble()
+                val (lat, lon) = utm37SToLatLon(ue, un)
+                return C58Coord(
+                    lat = lat,
+                    lon = lon,
+                    utmEast = ue,
+                    utmNorth = un,
+                    chainageM = if (addChainageOffset) ch.toDouble() + chainageOffsetM else ch.toDouble(),
+                    lateralOffsetM = off,
+                    insideCorridor = abs(off) <= 1505.0f
+                )
+            }
+
+            // Roads: keep only major arterial highways + bridges for 900km overview
+            val roadCount = buf.int
+            val roads = ArrayList<C58ExtractedRoad>(roadCount / 8 + 16)
+            var totalRoadLengthM = 0.0
+            for (i in 0 until roadCount) {
+                val wid = buf.long
+                val rawRname = readString(buf)
+                val ref = readPooledString(buf, strPool)
+                val htype = readPooledString(buf, strPool)
+                val surface = readPooledString(buf, strPool)
+                val lanes = buf.get().toInt() and 0xFF
+                val rflags = buf.get().toInt() and 0xFF
+                val secIdx = buf.get().toInt() and 0xFF
+                val widthR = buf.float
+                val lengthM = buf.float
+                totalRoadLengthM += lengthM
+                val isBridge = (rflags and 2) != 0
+                val keepRoad = htype in OVERVIEW_HIGHWAY_TYPES || ref.startsWith("A8", ignoreCase = true) || isBridge
+                if (keepRoad) {
+                    val midCoord = readPt4(addChainageOffset = true)
+                    val ptCount = buf.short.toInt() and 0xFFFF
+                    val nodes = if (ptCount == 0) emptyList() else List(ptCount) { readPt4() }
+                    roads.add(
+                        C58ExtractedRoad(
+                            osmId = wid,
+                            name = rawRname,
+                            highwayType = htype,
+                            surface = surface,
+                            lanes = lanes,
+                            widthM = widthR,
+                            lengthM = lengthM,
+                            sectorIndex = secIdx,
+                            midCoord = midCoord,
+                            nodes = nodes,
+                            ref = ref,
+                            oneWay = (rflags and 1) != 0,
+                            isBridge = isBridge,
+                            isRoundabout = (rflags and 4) != 0
+                        )
+                    )
+                } else {
+                    buf.position(buf.position() + 16)
+                    val ptCount = buf.short.toInt() and 0xFFFF
+                    if (ptCount > 0) buf.position(buf.position() + ptCount * 16)
+                }
+            }
+
+            // Houses: seek past without allocating 4.3M vertices during 25-segment overview scan
+            val houseCount = buf.int
+            for (i in 0 until houseCount) {
+                buf.position(buf.position() + 8)
+                skipString(buf)
+                skipString(buf)
+                skipString(buf)
+                buf.position(buf.position() + 22 + 16)
+                val ptCount = buf.short.toInt() and 0xFFFF
+                if (ptCount > 0) buf.position(buf.position() + ptCount * 16)
+                if (version >= 2) {
+                    buf.position(buf.position() + 28)
+                    skipString(buf)
+                    buf.position(buf.position() + 4)
+                    val fencePtCount = buf.short.toInt() and 0xFFFF
+                    if (fencePtCount > 0) buf.position(buf.position() + fencePtCount * 16)
+                    buf.position(buf.position() + 24)
+                }
+            }
+
+            // Waters
+            val waterCount = buf.int
+            val waters = ArrayList<C58WaterPolygon>(waterCount)
+            for (i in 0 until waterCount) {
+                val wid = buf.long
+                val wname = readString(buf)
+                val wtype = readPooledString(buf, strPool)
+                val meanElev = buf.float
+                val ptCount = buf.short.toInt() and 0xFFFF
+                val pts = if (ptCount == 0) emptyList() else List(ptCount) { readPt4() }
+                waters.add(C58WaterPolygon(wid, wname, wtype, pts, meanElev))
+            }
+
+            // POIs: keep city/town/village/suburb settlement markers for 900km overview
+            val poiCount = buf.int
+            val pois = ArrayList<C58ExtractedPoi>(poiCount / 8 + 8)
+            for (i in 0 until poiCount) {
+                val nid = buf.long
+                val pname = readString(buf)
+                val cat = readPooledString(buf, strPool)
+                val secIdx = buf.get().toInt() and 0xFF
+                val elevM = buf.float
+                if (cat in OVERVIEW_POI_CATEGORIES && pname.isNotBlank()) {
+                    val coord = readPt4(addChainageOffset = true)
+                    pois.add(C58ExtractedPoi(nid, pname, cat, coord, elevM, secIdx))
+                } else {
+                    buf.position(buf.position() + 16)
+                }
+            }
+
+            val metadata = C58CorridorMetadata(
+                routeName = routeName,
+                isLiveOsmCenterline = liveClFlag != 0,
+                extractedSectors = extractedSectors,
+                extractedAtIso = extractedAtIso,
+                osmSourceUrl = osmSourceUrl,
+                demSourceUrl = demSourceUrl,
+                demResolutionM = demResolutionM,
+                lakeLevelAslM = lakeLevelAslM,
+                roadCount = roadCount,
+                totalRoadLengthKm = (totalRoadLengthM / 1000.0).toFloat(),
+                houseCount = houseCount,
+                waterCount = waters.size,
+                poiCount = poiCount,
+                elevMinM = elevMinM,
+                elevMaxM = elevMaxM,
+                elevMeanM = elevMeanM,
+                isBinaryServed = true
+            )
+
+            return C58CorridorBundle(
+                summary = summary,
+                metadata = metadata,
+                centerlineLatLon = centerline,
+                ribbon = ribbon,
+                sectors = fallbackSectors,
+                demGrid = demGrid,
+                roads = roads,
+                houses = emptyList(),
+                pois = pois,
+                waterPolygons = waters,
+                waterways = emptyList()
+            )
+        }
+
+        fun buildA8SkeletonFromStream(
+            manifest: A8CorridorManifest,
+            readSegment: (A8SegmentEntry) -> ByteArray?,
+            dataset: CorridorDatasetId = CorridorDatasetId.A8_MOMBASA_MALABA
+        ): A8CorridorSkeleton? {
+            val segMetas = ArrayList<A8SegmentIndexEntry>(manifest.segments.size)
+            val mergedCl = ArrayList<Pair<Double, Double>>(1024)
+            val roadIds = HashSet<Long>(4096)
+            val poiIds = HashSet<Long>(1024)
+            val waterIds = HashSet<Long>(512)
+            val overviewRoads = ArrayList<C58ExtractedRoad>(2400)
+            val overviewPois = ArrayList<C58ExtractedPoi>(640)
+            val overviewWaters = ArrayList<C58WaterPolygon>(260)
+            val extractedSecSet = HashSet<Int>()
+            val demGrids = ArrayList<Pair<Double, C58DemGrid>>(manifest.segments.size)
+
+            var firstMeta: C58CorridorMetadata? = null
+            var offsetM = 0.0
+            var totalRoadLengthM = 0.0
+            var minElev = Float.MAX_VALUE
+            var maxElev = -Float.MAX_VALUE
+            var weightedElevSum = 0.0
+            var totalRowsForMean = 0
+
+            for (entry in manifest.segments) {
+                val raw = readSegment(entry) ?: continue
+                val seg = parseBinaryOverviewSegment(raw, dataset, chainageOffsetM = offsetM)
+                if (firstMeta == null) firstMeta = seg.metadata
+
+                val segLen = seg.summary.totalLengthM
+                segMetas.add(
+                    A8SegmentIndexEntry(
+                        entry = entry,
+                        chainageOffsetM = offsetM,
+                        endChainageOffsetM = offsetM + segLen,
+                        minUtmE = seg.summary.minUtmEast,
+                        maxUtmE = seg.summary.maxUtmEast,
+                        minUtmN = seg.summary.minUtmNorth,
+                        maxUtmN = seg.summary.maxUtmNorth,
+                        centerUtmE = (seg.summary.minUtmEast + seg.summary.maxUtmEast) * 0.5,
+                        centerUtmN = (seg.summary.minUtmNorth + seg.summary.maxUtmNorth) * 0.5
+                    )
+                )
+
+                for (pt in seg.centerlineLatLon) {
+                    val last = mergedCl.lastOrNull()
+                    if (last == null || abs(last.first - pt.first) > 1e-5 || abs(last.second - pt.second) > 1e-5) {
+                        mergedCl.add(pt)
+                    }
+                }
+                extractedSecSet.addAll(seg.metadata.extractedSectors)
+                minElev = min(minElev, seg.metadata.elevMinM)
+                maxElev = max(maxElev, seg.metadata.elevMaxM)
+                val wRows = seg.demGrid?.vRows ?: 100
+                weightedElevSum += seg.metadata.elevMeanM * wRows
+                totalRowsForMean += wRows
+                seg.demGrid?.let { demGrids.add(segLen.coerceAtLeast(1000.0) to it) }
+                totalRoadLengthM += seg.metadata.totalRoadLengthKm * 1000.0
+
+                for (r in seg.roads) if (roadIds.add(r.osmId)) overviewRoads.add(r)
+                for (p in seg.pois) if (poiIds.add(p.osmId)) overviewPois.add(p)
+                for (w in seg.waterPolygons) if (waterIds.add(w.osmId)) overviewWaters.add(w)
+
+                offsetM += segLen
+            }
+
+            val baseMeta = firstMeta ?: return null
+            val ribbon = buildRibbonFromCenterline(mergedCl)
+            val summary = computeSummary(mergedCl, ribbon)
+            val unifiedDem = buildUnifiedDemGrid(demGrids, baseMeta.demResolutionM)
+            val finalSectors = if (manifest.sections.isNotEmpty()) {
+                manifest.sections.sortedBy { it.index }
+            } else {
+                buildSectorSpecsFromLength(summary.totalLengthM, dataset)
+            }
+
+            val totalMftRoads = manifest.segments.sumOf { it.roadCount }.takeIf { it > 0 } ?: overviewRoads.size
+            val totalMftHouses = manifest.segments.sumOf { it.houseCount }
+            val totalMftPois = manifest.segments.sumOf { it.poiCount }.takeIf { it > 0 } ?: overviewPois.size
+            val totalMftWaters = manifest.segments.sumOf { it.waterCount }.takeIf { it > 0 } ?: overviewWaters.size
+            val totalMftWw = manifest.segments.sumOf { it.waterwayCount }
+
+            val mergedMeta = baseMeta.copy(
+                routeName = dataset.routeName,
+                extractedSectors = extractedSecSet.sorted(),
+                roadCount = overviewRoads.size,
+                totalRoadLengthKm = (totalRoadLengthM / 1000.0).toFloat(),
+                houseCount = 0,
+                waterCount = overviewWaters.size,
+                waterwayCount = 0,
+                poiCount = overviewPois.size,
+                elevMinM = if (minElev <= maxElev) minElev else 0f,
+                elevMaxM = if (minElev <= maxElev) maxElev else 2780f,
+                elevMeanM = if (totalRowsForMean > 0) (weightedElevSum / totalRowsForMean).toFloat() else 1150f,
+                isBinaryServed = true
+            )
+
+            val baseBundle = C58CorridorBundle(
+                summary = summary,
+                metadata = mergedMeta,
+                centerlineLatLon = mergedCl,
+                ribbon = ribbon,
+                sectors = finalSectors,
+                demGrid = unifiedDem,
+                roads = overviewRoads,
+                houses = emptyList(),
+                pois = overviewPois,
+                waterPolygons = overviewWaters,
+                waterways = emptyList()
+            )
+
+            return A8CorridorSkeleton(
+                manifest = manifest,
+                segments = segMetas,
+                baseBundle = baseBundle,
+                totalManifestRoads = totalMftRoads,
+                totalManifestHouses = totalMftHouses,
+                totalManifestPois = totalMftPois,
+                totalManifestWaters = totalMftWaters,
+                totalManifestWaterways = totalMftWw
+            )
+        }
+
+        fun selectA8SegmentsForViewport(
+            skeleton: A8CorridorSkeleton,
+            viewMinE: Double,
+            viewMaxE: Double,
+            viewMinN: Double,
+            viewMaxN: Double,
+            viewCenterE: Double,
+            viewCenterN: Double,
+            selectedSector: Int,
+            maxSegments: Int = 3
+        ): List<Int> {
+            val metas = skeleton.segments
+            if (metas.isEmpty()) return emptyList()
+            val pad = 3500.0
+            val secSpec = if (selectedSector > 0) skeleton.baseBundle.sectors.firstOrNull { it.index == selectedSector } else null
+
+            val bboxMatches = metas.filter { m ->
+                m.maxUtmE + pad >= viewMinE && m.minUtmE - pad <= viewMaxE &&
+                    m.maxUtmN + pad >= viewMinN && m.minUtmN - pad <= viewMaxN
+            }
+
+            val candidates = when {
+                bboxMatches.isNotEmpty() && secSpec != null -> {
+                    val both = bboxMatches.filter { m ->
+                        selectedSector in m.entry.sectorIds ||
+                            (m.endChainageOffsetM >= secSpec.startChainageM - 500.0 && m.chainageOffsetM <= secSpec.endChainageM + 500.0)
+                    }
+                    both.ifEmpty { bboxMatches }
+                }
+                bboxMatches.isNotEmpty() -> bboxMatches
+                secSpec != null -> metas.filter { m ->
+                    selectedSector in m.entry.sectorIds ||
+                        (m.endChainageOffsetM >= secSpec.startChainageM - 500.0 && m.chainageOffsetM <= secSpec.endChainageM + 500.0)
+                }.ifEmpty { metas }
+                else -> metas
+            }
+
+            val viewSpanE = viewMaxE - viewMinE
+            val limit = if (selectedSector == 0 && viewSpanE > 150_000.0) {
+                min(maxSegments, 1)
+            } else {
+                maxSegments.coerceIn(1, 3)
+            }
+
+            return candidates
+                .sortedBy { m ->
+                    val de = (m.centerUtmE - viewCenterE)
+                    val dn = (m.centerUtmN - viewCenterN)
+                    de * de + dn * dn
+                }
+                .take(limit)
+                .map { it.entry.index }
+                .sorted()
+        }
+
+        fun composeA8WindowBundle(
+            skeleton: A8CorridorSkeleton,
+            activeSegments: List<C58CorridorBundle>
+        ): C58CorridorBundle {
+            val base = skeleton.baseBundle
+            if (activeSegments.isEmpty()) return base
+
+            val roadIds = HashSet<Long>(activeSegments.sumOf { it.roads.size } + base.roads.size + 16)
+            val houseIds = HashSet<Long>(activeSegments.sumOf { it.houses.size } + 16)
+            val poiIds = HashSet<Long>(activeSegments.sumOf { it.pois.size } + base.pois.size + 16)
+            val waterIds = HashSet<Long>(base.waterPolygons.size + 32)
+            val wwIds = HashSet<Long>(activeSegments.sumOf { it.waterways.size } + 16)
+
+            val mergedRoads = ArrayList<C58ExtractedRoad>(activeSegments.sumOf { it.roads.size } + base.roads.size)
+            val mergedHouses = ArrayList<C58ExtractedHouse>(activeSegments.sumOf { it.houses.size })
+            val mergedPois = ArrayList<C58ExtractedPoi>(activeSegments.sumOf { it.pois.size } + base.pois.size)
+            val mergedWaters = ArrayList<C58WaterPolygon>(base.waterPolygons.size + 16)
+            val mergedWaterways = ArrayList<C58ExtractedWaterway>(activeSegments.sumOf { it.waterways.size })
+
+            var leftHouses = 0
+            var rightHouses = 0
+            var totalHouseArea = 0.0
+
+            // Include local detailed roads first, then corridor-wide major arterial roads
+            for (seg in activeSegments) {
+                for (r in seg.roads) if (roadIds.add(r.osmId)) mergedRoads.add(r)
+                for (h in seg.houses) {
+                    if (houseIds.add(h.osmId)) {
+                        if (h.centroid.lateralOffsetM < 0f) leftHouses++ else rightHouses++
+                        totalHouseArea += h.footprintAreaM2
+                        mergedHouses.add(h)
+                    }
+                }
+                for (p in seg.pois) if (poiIds.add(p.osmId)) mergedPois.add(p)
+                for (w in seg.waterPolygons) if (waterIds.add(w.osmId)) mergedWaters.add(w)
+                for (ww in seg.waterways) if (wwIds.add(ww.osmId)) mergedWaterways.add(ww)
+            }
+            for (r in base.roads) if (roadIds.add(r.osmId)) mergedRoads.add(r)
+            for (p in base.pois) if (poiIds.add(p.osmId)) mergedPois.add(p)
+            for (w in base.waterPolygons) if (waterIds.add(w.osmId)) mergedWaters.add(w)
+
+            val windowMeta = base.metadata.copy(
+                roadCount = mergedRoads.size,
+                houseCount = mergedHouses.size,
+                leftSideHouseCount = leftHouses,
+                rightSideHouseCount = rightHouses,
+                totalHouseAreaM2 = totalHouseArea.toFloat(),
+                waterCount = mergedWaters.size,
+                waterwayCount = mergedWaterways.size,
+                poiCount = mergedPois.size
+            )
+
+            return base.copy(
+                metadata = windowMeta,
+                roads = mergedRoads,
+                houses = mergedHouses,
+                pois = mergedPois,
+                waterPolygons = mergedWaters,
+                waterways = mergedWaterways
+            )
+        }
+
+        fun parseA8ManifestJson(jsonText: String): A8CorridorManifest {
+            val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+            val adapter = Moshi.Builder().build().adapter<Map<String, Any>>(mapType)
+            val root = adapter.fromJson(jsonText) ?: emptyMap()
+            val name = root["corridor"]?.toString()?.ifBlank { null } ?: "Kenya Route A8 (Mombasa - Malaba)"
+            val totalKm = (root["total_length_km"] as? Number)?.toDouble() ?: 900.0
+
+            val rawSections = root["sections"] as? List<*> ?: emptyList<Any>()
+            val sections = ArrayList<C58SectorSpec>(rawSections.size)
+            for (i in rawSections.indices) {
+                val obj = rawSections[i] as? Map<*, *> ?: continue
+                val index = (obj["index"] as? Number)?.toInt() ?: (i + 1)
+                val shortLabel = obj["short_label"]?.toString() ?: ""
+                val title = obj["title"]?.toString() ?: ""
+                val startKm = (obj["start_km"] as? Number)?.toDouble() ?: 0.0
+                val endKm = (obj["end_km"] as? Number)?.toDouble() ?: 0.0
+                sections.add(
+                    C58SectorSpec(
+                        index = index,
+                        shortLabel = shortLabel,
+                        title = title,
+                        startChainageM = startKm * 1000.0,
+                        endChainageM = endKm * 1000.0,
+                        roadClass = obj["road_class"]?.toString() ?: ""
+                    )
+                )
+            }
+
+            val rawSegments = root["segments"] as? List<*> ?: emptyList<Any>()
+            val segments = ArrayList<A8SegmentEntry>(rawSegments.size)
+            for (i in rawSegments.indices) {
+                val obj = rawSegments[i] as? Map<*, *> ?: continue
+                val index = (obj["index"] as? Number)?.toInt() ?: (i + 1)
+                val assetPath = obj["asset_path"]?.toString() ?: ""
+                if (assetPath.isBlank()) continue
+                val rawSecIds = obj["sector_ids"] as? List<*>
+                val secIds = rawSecIds?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
+                segments.add(
+                    A8SegmentEntry(
+                        index = index,
+                        label = obj["label"]?.toString()?.ifBlank { null } ?: "A8 Seg ${i + 1}",
+                        title = obj["title"]?.toString() ?: "",
+                        assetPath = assetPath,
+                        byteSize = (obj["byte_size"] as? Number)?.toLong() ?: 0L,
+                        startKm = (obj["start_km"] as? Number)?.toDouble() ?: 0.0,
+                        endKm = (obj["end_km"] as? Number)?.toDouble() ?: 0.0,
+                        lengthKm = (obj["length_km"] as? Number)?.toDouble() ?: 0.0,
+                        sectorIds = secIds,
+                        roadCount = (obj["road_count"] as? Number)?.toInt() ?: 0,
+                        houseCount = (obj["house_count"] as? Number)?.toInt() ?: 0,
+                        waterCount = (obj["water_count"] as? Number)?.toInt() ?: 0,
+                        waterwayCount = (obj["waterway_count"] as? Number)?.toInt() ?: 0,
+                        poiCount = (obj["poi_count"] as? Number)?.toInt() ?: 0
+                    )
+                )
+            }
+            return A8CorridorManifest(name, totalKm, sections, segments)
+        }
+
+        fun mergeC58SegmentStreamUnified(
+            segmentSequence: Sequence<ByteArray>,
+            dataset: CorridorDatasetId = CorridorDatasetId.A8_MOMBASA_MALABA,
+            manifestSections: List<C58SectorSpec> = emptyList(),
+            combinedRouteName: String = dataset.routeName,
+            perSegmentInspector: ((index: Int, byteSize: Int, segBundle: C58CorridorBundle) -> Unit)? = null
+        ): C58CorridorBundle? {
+            val mergedCl = ArrayList<Pair<Double, Double>>(1024)
+            val roadIds = HashSet<Long>(4096)
+            val houseIds = HashSet<Long>(4096)
+            val poiIds = HashSet<Long>(2048)
+            val waterIds = HashSet<Long>(256)
+            val wwIds = HashSet<Long>(512)
+
+            val mergedRoads = ArrayList<C58ExtractedRoad>()
+            val mergedHouses = ArrayList<C58ExtractedHouse>()
+            val mergedPois = ArrayList<C58ExtractedPoi>()
+            val mergedWaters = ArrayList<C58WaterPolygon>()
+            val mergedWaterways = ArrayList<C58ExtractedWaterway>()
+            val extractedSecSet = HashSet<Int>()
+            val shiftedV4Sectors = LinkedHashMap<Int, C58SectorSpec>()
+            val demGrids = ArrayList<Pair<Double, C58DemGrid>>(32)
+
+            var firstMeta: C58CorridorMetadata? = null
+            var offsetM = 0.0
+            var totalRoadLengthM = 0.0
+            var leftHouses = 0
+            var rightHouses = 0
+            var totalHouseArea = 0.0
+            var minElev = Float.MAX_VALUE
+            var maxElev = -Float.MAX_VALUE
+            var weightedElevSum = 0.0
+            var totalRowsForMean = 0
+            var segOrdinal = 0
+
+            for (rawBytes in segmentSequence) {
+                val seg = parseBinaryBytes(rawBytes, dataset, chainageOffsetM = offsetM)
+                perSegmentInspector?.invoke(segOrdinal, rawBytes.size, seg)
+                segOrdinal++
+                if (firstMeta == null) firstMeta = seg.metadata
+
+                for (pt in seg.centerlineLatLon) {
+                    val last = mergedCl.lastOrNull()
+                    if (last == null || abs(last.first - pt.first) > 1e-5 || abs(last.second - pt.second) > 1e-5) {
+                        mergedCl.add(pt)
+                    }
+                }
+                extractedSecSet.addAll(seg.metadata.extractedSectors)
+                minElev = min(minElev, seg.metadata.elevMinM)
+                maxElev = max(maxElev, seg.metadata.elevMaxM)
+                val wRows = seg.demGrid?.vRows ?: 100
+                weightedElevSum += seg.metadata.elevMeanM * wRows
+                totalRowsForMean += wRows
+                seg.demGrid?.let { demGrids.add(seg.summary.totalLengthM.coerceAtLeast(1000.0) to it) }
+
+                for (sec in seg.sectors) {
+                    val gs0 = sec.startChainageM + offsetM
+                    val gs1 = sec.endChainageM + offsetM
+                    val prev = shiftedV4Sectors[sec.index]
+                    shiftedV4Sectors[sec.index] = if (prev == null) {
+                        sec.copy(startChainageM = gs0, endChainageM = gs1)
+                    } else {
+                        prev.copy(
+                            startChainageM = min(prev.startChainageM, gs0),
+                            endChainageM = max(prev.endChainageM, gs1)
+                        )
+                    }
+                }
+
+                for (r in seg.roads) {
+                    if (roadIds.add(r.osmId)) {
+                        totalRoadLengthM += r.lengthM
+                        mergedRoads.add(r)
+                    }
+                }
+                for (h in seg.houses) {
+                    if (houseIds.add(h.osmId)) {
+                        if (h.centroid.lateralOffsetM < 0f) leftHouses++ else rightHouses++
+                        totalHouseArea += h.footprintAreaM2
+                        mergedHouses.add(h)
+                    }
+                }
+                for (p in seg.pois) {
+                    if (poiIds.add(p.osmId)) {
+                        mergedPois.add(p)
+                    }
+                }
+                for (w in seg.waterPolygons) {
+                    if (waterIds.add(w.osmId)) {
+                        mergedWaters.add(w)
+                    }
+                }
+                for (ww in seg.waterways) {
+                    if (wwIds.add(ww.osmId)) {
+                        mergedWaterways.add(ww)
+                    }
+                }
+                offsetM += seg.summary.totalLengthM
+            }
+
+            val baseMeta = firstMeta ?: return null
+            val ribbon = buildRibbonFromCenterline(mergedCl)
+            val summary = computeSummary(mergedCl, ribbon)
+
+            val unifiedDem = buildUnifiedDemGrid(demGrids, baseMeta.demResolutionM)
+            val finalSectors = when {
+                manifestSections.isNotEmpty() -> manifestSections.sortedBy { it.index }
+                shiftedV4Sectors.isNotEmpty() -> shiftedV4Sectors.values.sortedBy { it.index }
+                else -> buildSectorSpecsFromLength(summary.totalLengthM, dataset)
+            }
+            val mergedMeta = baseMeta.copy(
+                routeName = combinedRouteName,
+                extractedSectors = extractedSecSet.sorted(),
+                roadCount = mergedRoads.size,
+                totalRoadLengthKm = (totalRoadLengthM / 1000.0).toFloat(),
+                houseCount = mergedHouses.size,
+                leftSideHouseCount = leftHouses,
+                rightSideHouseCount = rightHouses,
+                totalHouseAreaM2 = totalHouseArea.toFloat(),
+                waterCount = mergedWaters.size,
+                waterwayCount = mergedWaterways.size,
+                poiCount = mergedPois.size,
+                elevMinM = if (minElev <= maxElev) minElev else 0f,
+                elevMaxM = if (minElev <= maxElev) maxElev else 2780f,
+                elevMeanM = if (totalRowsForMean > 0) (weightedElevSum / totalRowsForMean).toFloat() else 1150f,
+                isBinaryServed = true
+            )
+            return C58CorridorBundle(
+                summary = summary,
+                metadata = mergedMeta,
+                centerlineLatLon = mergedCl,
+                ribbon = ribbon,
+                sectors = finalSectors,
+                demGrid = unifiedDem,
+                roads = mergedRoads,
+                houses = mergedHouses,
+                pois = mergedPois,
+                waterPolygons = mergedWaters,
+                waterways = mergedWaterways
+            )
+        }
+
+        private fun buildUnifiedDemGrid(
+            demGrids: List<Pair<Double, C58DemGrid>>,
+            demResolutionM: Float
+        ): C58DemGrid? {
+            if (demGrids.isEmpty()) return null
+            val uCols = demGrids.first().second.uCols
+            val totalRawRows = demGrids.sumOf { it.second.vRows }
+            val targetRows = min(2400, max(120, totalRawRows))
+            val mergedElevs = FloatArray(uCols * targetRows)
+            val segTotalM = demGrids.sumOf { it.first }.coerceAtLeast(1.0)
+            val segStarts = DoubleArray(demGrids.size)
+            var acc = 0.0
+            for (i in demGrids.indices) {
+                segStarts[i] = acc
+                acc += demGrids[i].first
+            }
+            var gMin = Float.MAX_VALUE
+            var gMax = -Float.MAX_VALUE
+            var gSum = 0.0
+            for (rv in 0 until targetRows) {
+                val gm = (rv.toDouble() / (targetRows - 1)) * segTotalM
+                var si = 0
+                while (si < demGrids.size - 1 && segStarts[si + 1] <= gm) si++
+                val (sLen, grid) = demGrids[si]
+                val localFrac = ((gm - segStarts[si]) / sLen).coerceIn(0.0, 1.0)
+                val fr = localFrac * (grid.vRows - 1)
+                val r0 = floor(fr).toInt().coerceIn(0, grid.vRows - 1)
+                val r1 = min(grid.vRows - 1, r0 + 1)
+                val tv = (fr - r0).toFloat()
+                for (cu in 0 until uCols) {
+                    val cSrc = min(grid.uCols - 1, cu)
+                    val v0 = grid.elevationsM[r0 * grid.uCols + cSrc]
+                    val v1 = grid.elevationsM[r1 * grid.uCols + cSrc]
+                    val valM = v0 + (v1 - v0) * tv
+                    mergedElevs[rv * uCols + cu] = valM
+                    if (valM < gMin) gMin = valM
+                    if (valM > gMax) gMax = valM
+                    gSum += valM
+                }
+            }
+            return C58DemGrid(
+                source = "Terrarium ~19m/px Unified A8 DEM (${uCols}x$targetRows -> 1m C++ Bicubic)",
+                nativeResolutionM = demResolutionM,
+                uCols = uCols,
+                vRows = targetRows,
+                elevationsM = mergedElevs,
+                minElevM = gMin,
+                maxElevM = gMax,
+                meanElevM = (gSum / mergedElevs.size).toFloat()
+            )
+        }
+
+        fun mergeC58BundlesUnified(
+            segments: List<C58CorridorBundle>,
+            manifestSections: List<C58SectorSpec> = emptyList(),
+            combinedRouteName: String = CorridorDatasetId.A8_MOMBASA_MALABA.routeName
+        ): C58CorridorBundle {
+            require(segments.isNotEmpty()) { "Cannot merge empty C58 segment list" }
+            if (segments.size == 1 && manifestSections.isEmpty()) return segments.first()
+
+            val mergedCl = ArrayList<Pair<Double, Double>>(segments.sumOf { it.centerlineLatLon.size })
+            for (seg in segments) {
+                for (pt in seg.centerlineLatLon) {
+                    val last = mergedCl.lastOrNull()
+                    if (last == null || abs(last.first - pt.first) > 1e-5 || abs(last.second - pt.second) > 1e-5) {
+                        mergedCl.add(pt)
+                    }
+                }
+            }
+            val ribbon = buildRibbonFromCenterline(mergedCl)
+            val summary = computeSummary(mergedCl, ribbon)
+
+            fun shiftCoord(c: C58Coord, offsetM: Double): C58Coord =
+                if (offsetM == 0.0) c else c.copy(chainageM = c.chainageM + offsetM)
+
+            val roadIds = HashSet<Long>(segments.sumOf { it.roads.size } + 16)
+            val houseIds = HashSet<Long>(segments.sumOf { it.houses.size } + 16)
+            val poiIds = HashSet<Long>(segments.sumOf { it.pois.size } + 16)
+            val waterIds = HashSet<Long>(segments.sumOf { it.waterPolygons.size } + 16)
+            val wwIds = HashSet<Long>(segments.sumOf { it.waterways.size } + 16)
+
+            val mergedRoads = ArrayList<C58ExtractedRoad>()
+            val mergedHouses = ArrayList<C58ExtractedHouse>()
+            val mergedPois = ArrayList<C58ExtractedPoi>()
+            val mergedWaters = ArrayList<C58WaterPolygon>()
+            val mergedWaterways = ArrayList<C58ExtractedWaterway>()
+            val extractedSecSet = HashSet<Int>()
+            val shiftedV4Sectors = LinkedHashMap<Int, C58SectorSpec>()
+
+            var offsetM = 0.0
+            var totalRoadLengthM = 0.0
+            var leftHouses = 0
+            var rightHouses = 0
+            var totalHouseArea = 0.0
+            var minElev = Float.MAX_VALUE
+            var maxElev = -Float.MAX_VALUE
+            var weightedElevSum = 0.0
+            var totalRowsForMean = 0
+
+            val demGrids = ArrayList<Pair<Double, C58DemGrid>>(segments.size)
+
+            for (seg in segments) {
+                extractedSecSet.addAll(seg.metadata.extractedSectors)
+                minElev = min(minElev, seg.metadata.elevMinM)
+                maxElev = max(maxElev, seg.metadata.elevMaxM)
+                val wRows = seg.demGrid?.vRows ?: 100
+                weightedElevSum += seg.metadata.elevMeanM * wRows
+                totalRowsForMean += wRows
+                seg.demGrid?.let { demGrids.add(seg.summary.totalLengthM.coerceAtLeast(1000.0) to it) }
+
+                for (sec in seg.sectors) {
+                    val gs0 = sec.startChainageM + offsetM
+                    val gs1 = sec.endChainageM + offsetM
+                    val prev = shiftedV4Sectors[sec.index]
+                    shiftedV4Sectors[sec.index] = if (prev == null) {
+                        sec.copy(startChainageM = gs0, endChainageM = gs1)
+                    } else {
+                        prev.copy(
+                            startChainageM = min(prev.startChainageM, gs0),
+                            endChainageM = max(prev.endChainageM, gs1)
+                        )
+                    }
+                }
+
+                for (r in seg.roads) {
+                    if (roadIds.add(r.osmId)) {
+                        totalRoadLengthM += r.lengthM
+                        mergedRoads.add(if (offsetM == 0.0) r else r.copy(midCoord = shiftCoord(r.midCoord, offsetM)))
+                    }
+                }
+                for (h in seg.houses) {
+                    if (houseIds.add(h.osmId)) {
+                        if (h.centroid.lateralOffsetM < 0f) leftHouses++ else rightHouses++
+                        totalHouseArea += h.footprintAreaM2
+                        mergedHouses.add(
+                            if (offsetM == 0.0) h else h.copy(
+                                centroid = shiftCoord(h.centroid, offsetM),
+                                gateCoord = h.gateCoord?.let { shiftCoord(it, offsetM) }
+                            )
+                        )
+                    }
+                }
+                for (p in seg.pois) {
+                    if (poiIds.add(p.osmId)) {
+                        mergedPois.add(if (offsetM == 0.0) p else p.copy(coord = shiftCoord(p.coord, offsetM)))
+                    }
+                }
+                for (w in seg.waterPolygons) {
+                    if (waterIds.add(w.osmId)) {
+                        mergedWaters.add(w)
+                    }
+                }
+                for (ww in seg.waterways) {
+                    if (wwIds.add(ww.osmId)) {
+                        mergedWaterways.add(if (offsetM == 0.0) ww else ww.copy(midCoord = shiftCoord(ww.midCoord, offsetM)))
+                    }
+                }
+                offsetM += seg.summary.totalLengthM
+            }
+
+            val unifiedDem = buildUnifiedDemGrid(demGrids, segments.first().metadata.demResolutionM)
+
+            val finalSectors = when {
+                manifestSections.isNotEmpty() -> manifestSections.sortedBy { it.index }
+                shiftedV4Sectors.isNotEmpty() -> shiftedV4Sectors.values.sortedBy { it.index }
+                else -> buildSectorSpecsFromLength(summary.totalLengthM, CorridorDatasetId.A8_MOMBASA_MALABA)
+            }
+
+            val firstMeta = segments.first().metadata
+            val mergedMeta = firstMeta.copy(
+                routeName = combinedRouteName,
+                extractedSectors = extractedSecSet.sorted(),
+                roadCount = mergedRoads.size,
+                totalRoadLengthKm = (totalRoadLengthM / 1000.0).toFloat(),
+                houseCount = mergedHouses.size,
+                leftSideHouseCount = leftHouses,
+                rightSideHouseCount = rightHouses,
+                totalHouseAreaM2 = totalHouseArea.toFloat(),
+                waterCount = mergedWaters.size,
+                waterwayCount = mergedWaterways.size,
+                poiCount = mergedPois.size,
+                elevMinM = if (minElev <= maxElev) minElev else 0f,
+                elevMaxM = if (minElev <= maxElev) maxElev else 2780f,
+                elevMeanM = if (totalRowsForMean > 0) (weightedElevSum / totalRowsForMean).toFloat() else 1150f,
+                isBinaryServed = true
+            )
+
+            return C58CorridorBundle(
+                summary = summary,
+                metadata = mergedMeta,
+                centerlineLatLon = mergedCl,
+                ribbon = ribbon,
+                sectors = finalSectors,
+                demGrid = unifiedDem,
+                roads = mergedRoads,
+                houses = mergedHouses,
+                pois = mergedPois,
+                waterPolygons = mergedWaters,
+                waterways = mergedWaterways
             )
         }
     }

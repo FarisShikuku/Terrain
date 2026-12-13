@@ -459,7 +459,8 @@ std::vector<float> MagadiTownEngine::sampleElevationRaster(
     float spanY = std::max(1.0f, maxYM - minYM);
     float dxStep = spanX / static_cast<float>(cols - 1);
     float dyStep = spanY / static_cast<float>(rows - 1);
-    float gradSpan = std::max(1.0f, std::min(dxStep, dyStep));
+    float gradSpan = std::clamp(std::min(dxStep, dyStep), 1.0f, 120.0f);
+    float reliefExag = (m_engineId == 1) ? 4.5f : 3.0f;
 
     // Returns 3 floats per cell: [elevM, directionalHillshade, waterDepthM]
     std::vector<float> out(static_cast<size_t>(cols * rows) * 3);
@@ -474,8 +475,8 @@ std::vector<float> MagadiTownEngine::sampleElevationRaster(
             float eU = sampleElevationAt1mUnlocked(xM, yM + gradSpan);
 
             // Enhanced NNW directional hillshade (exaggerated relief for crisp valleys & ridges)
-            float gx = ((eR - eL) / (2.0f * gradSpan)) * 3.0f;
-            float gy = ((eU - eD) / (2.0f * gradSpan)) * 3.0f;
+            float gx = ((eR - eL) / (2.0f * gradSpan)) * reliefExag;
+            float gy = ((eU - eD) / (2.0f * gradSpan)) * reliefExag;
             float nLen = std::sqrt(gx * gx + gy * gy + 1.0f);
             float nx = -gx / nLen;
             float ny = -gy / nLen;

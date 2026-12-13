@@ -49,6 +49,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import org.json.JSONArray
 import org.json.JSONObject
 import com.example.ui.theme.*
+import com.example.viewmodel.A8CorridorViewModel
 import com.example.viewmodel.LangataRoadViewModel
 import com.example.viewmodel.MombasaBlocksViewModel
 
@@ -118,6 +119,7 @@ enum class KenyaGridTab(val label: String, val icon: String) {
     C58_CORRIDOR_3KM("🛣️ Route C58 ±1.5km Map", "c58_corridor"),
     LANGATA_CORRIDOR_3KM("🛣️ Lang'ata ±1.5km Map", "langata_corridor"),
     MOMBASA_BLOCKS("🏝️ Mombasa County (1m)", "mombasa_county"),
+    A8_CORRIDOR_3KM("🛣️ Route A8 Mombasa–Malaba", "a8_corridor"),
     ROAD_CORRIDOR("🛣️ Road & Chunks Visualizer", "corridor"),
     ELEVATION_2D_PROFILE("📈 2D Elevation Profile", "profile"),
     TERRAIN_CHUNKS_5X5("🧩 25 Terrain Chunks", "chunks"),
@@ -488,6 +490,14 @@ fun KenyaTerrainGridScreen(
                 KenyaGridTab.MOMBASA_BLOCKS -> {
                     MagadiTownScreen(
                         magadiViewModel = viewModel<MombasaBlocksViewModel>(),
+                        modifier = Modifier.fillMaxSize(),
+                        isFullScreenMap = isFullScreenMap,
+                        onToggleFullScreenMap = onToggleFullScreenMap
+                    )
+                }
+                KenyaGridTab.A8_CORRIDOR_3KM -> {
+                    A8CorridorScreen(
+                        a8ViewModel = viewModel<A8CorridorViewModel>(),
                         modifier = Modifier.fillMaxSize(),
                         isFullScreenMap = isFullScreenMap,
                         onToggleFullScreenMap = onToggleFullScreenMap
@@ -2165,7 +2175,9 @@ val roadPoints = (0 until count).map {
             if (isFullScreenMap &&
                 activeTab != KenyaGridTab.MAGADI_TOWN_3X5 &&
                 activeTab != KenyaGridTab.C58_CORRIDOR_3KM &&
-                activeTab != KenyaGridTab.LANGATA_CORRIDOR_3KM
+                activeTab != KenyaGridTab.LANGATA_CORRIDOR_3KM &&
+                activeTab != KenyaGridTab.MOMBASA_BLOCKS &&
+                activeTab != KenyaGridTab.A8_CORRIDOR_3KM
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),

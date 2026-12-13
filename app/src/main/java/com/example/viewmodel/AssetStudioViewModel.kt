@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.engine.NativeEngineBridge
 import com.example.engine.NativeEngineBridge.toProceduralModelMesh
+import com.example.model.CppAssetType
 import com.example.model.MainAppView
 import com.example.model.ProceduralModelMesh
 import kotlinx.coroutines.delay
@@ -16,7 +17,7 @@ import kotlinx.coroutines.launch
 
 class AssetStudioViewModel(application: Application) : AndroidViewModel(application) {
 
-    val mainAppView = MutableStateFlow(MainAppView.TERRAIN_VIEW)
+    val mainAppView = MutableStateFlow(MainAppView.MAGADI_TOWN_3X5)
 
     // --- ROAD PROCEDURAL STUDIO STATE (Bridges, Tolls, Tunnels, Interchanges, Walls, Connected Scene) ---
     val roadSelectedCategory = MutableStateFlow("CONNECTED_SCENE")
@@ -73,13 +74,18 @@ class AssetStudioViewModel(application: Application) : AndroidViewModel(applicat
     val roadActiveTab = MutableStateFlow("3D VIEWPORT")
 
     private val _roadMesh = MutableStateFlow(
-        NativeEngineBridge.generateConnectedHighwayScene().toProceduralModelMesh()
+        ProceduralModelMesh(
+            assetType = CppAssetType.MODULAR_BRIDGE,
+            boxes = emptyList(),
+            totalVertices = 0,
+            totalTriangles = 0,
+            boundingBoxMin = listOf(0f, 0f, 0f),
+            boundingBoxMax = listOf(0f, 0f, 0f),
+            estimatedVolumeM3 = 0f,
+            memoryFootprintBytes = 0
+        )
     )
     val roadMesh: StateFlow<ProceduralModelMesh> = _roadMesh.asStateFlow()
-
-    init {
-        startRoadAutoRotateLoop()
-    }
 
     fun setMainAppView(view: MainAppView) {
         mainAppView.value = view

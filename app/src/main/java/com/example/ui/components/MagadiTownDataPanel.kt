@@ -345,21 +345,14 @@ private fun BuildingMetadataCard(
                 fontFamily = FontFamily.Monospace,
                 color = TextSecondary
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                OutlinedButton(
-                    onClick = onMapFocus,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("ZOOM 1M MAP", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
-                }
-                Button(
-                    onClick = on3dFocus,
-                    colors = ButtonDefaults.buttonColors(containerColor = LaserOrange.copy(alpha = 0.22f)),
-                    border = BorderStroke(1.dp, LaserOrange),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("VIEW IN 3D", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LaserOrange)
-                }
+            OutlinedButton(
+                onClick = onMapFocus,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .heightIn(min = 48.dp)
+            ) {
+                Text("ZOOM 1M MAP", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
             }
         }
     }

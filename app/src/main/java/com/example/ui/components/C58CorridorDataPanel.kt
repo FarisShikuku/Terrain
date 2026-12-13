@@ -40,7 +40,10 @@ fun C58CorridorDataPanel(
     onSelectPoi: (C58ExtractedPoi) -> Unit,
     onExportGeoJson: () -> Unit,
     onExportCsv: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "c58",
+    routeCode: String = "C58",
+    totalsSummaryLines: List<Pair<String, String>> = emptyList()
 ) {
     Column(
         modifier = modifier
@@ -60,9 +63,9 @@ fun C58CorridorDataPanel(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
-                    .testTag("c58_export_geojson_btn")
+                    .testTag("${testTagPrefix}_export_geojson_btn")
             ) {
-                Icon(Icons.Default.Share, contentDescription = "Share C58 GeoJSON", tint = CyberCyan, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Share, contentDescription = "Share $routeCode GeoJSON", tint = CyberCyan, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("GEOJSON (SWATH)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
             }
@@ -73,9 +76,9 @@ fun C58CorridorDataPanel(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
-                    .testTag("c58_export_csv_btn")
+                    .testTag("${testTagPrefix}_export_csv_btn")
             ) {
-                Icon(Icons.Default.TableChart, contentDescription = "Export Houses CSV", tint = NeonLime, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.TableChart, contentDescription = "Export $routeCode Houses CSV", tint = NeonLime, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("HOUSES CSV", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = NeonLime)
             }
@@ -101,7 +104,7 @@ fun C58CorridorDataPanel(
                 Tab(
                     selected = activeTab == idx,
                     onClick = { onSelectTab(idx) },
-                    modifier = Modifier.testTag("c58_data_tab_$idx"),
+                    modifier = Modifier.testTag("${testTagPrefix}_data_tab_$idx"),
                     text = {
                         Text(
                             text = title,
@@ -121,7 +124,7 @@ fun C58CorridorDataPanel(
                 onValueChange = onSearchChange,
                 singleLine = true,
                 placeholder = { Text("Search name, type, KM, OSM ID...", fontSize = 12.sp, color = TextMuted) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search C58 Features", tint = CyberCyan) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search $routeCode Features", tint = CyberCyan) },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = CyberCyan,
                     unfocusedBorderColor = DarkSurfaceHighlight,
@@ -130,7 +133,7 @@ fun C58CorridorDataPanel(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("c58_data_search_input")
+                    .testTag("${testTagPrefix}_data_search_input")
             )
         }
 
@@ -158,7 +161,7 @@ fun C58CorridorDataPanel(
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
                             .clickable { onSideFilterChange(key) }
-                            .testTag("c58_house_side_filter_${key.lowercase()}")
+                            .testTag("${testTagPrefix}_house_side_filter_${key.lowercase()}")
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(6.dp)) {
                             Text(
@@ -176,7 +179,7 @@ fun C58CorridorDataPanel(
 
         val q = searchQuery.trim().lowercase()
         when (activeTab) {
-            0 -> C58MetadataSummaryList(bundle, selectedSector, Modifier.weight(1f))
+            0 -> C58MetadataSummaryList(bundle, selectedSector, totalsSummaryLines, Modifier.weight(1f))
             1 -> {
                 val filtered = scopedRoads
                     .filter {
@@ -189,24 +192,30 @@ fun C58CorridorDataPanel(
                         compareByDescending<C58ExtractedRoad> {
                             it.ref.equals("C58", ignoreCase = true) ||
                                 it.ref.equals("B19", ignoreCase = true) ||
-                                it.name.contains("Magadi Road", ignoreCase = true)
+                                it.ref.startsWith("A8", ignoreCase = true) ||
+                                it.name.contains("Magadi Road", ignoreCase = true) ||
+                                it.name.contains("Expressway", ignoreCase = true) ||
+                                it.name.contains("Mombasa Road", ignoreCase = true) ||
+                                it.name.contains("Waiyaki", ignoreCase = true)
                         }
                             .thenByDescending {
                                 !it.name.startsWith("Unnamed ") &&
                                     !it.name.contains('#')
                             }
-                            .thenByDescending { it.highwayType in setOf("trunk", "primary", "secondary", "tertiary") }
+                            .thenByDescending {
+                                it.highwayType in setOf("motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "tertiary")
+                            }
                             .thenBy { it.midCoord.chainageM }
                     )
                 if (filtered.isEmpty()) {
-                    C58EmptyNotice("No extracted Route C58 roads matched. Tap SYNC SECTOR to extract.", Modifier.weight(1f))
+                    C58EmptyNotice("No extracted ${bundle.metadata.routeName} roads matched.", Modifier.weight(1f))
                 } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filtered, key = { it.osmId }) { road ->
-                            C58RoadCard(road = road, onClick = { onSelectRoad(road) })
+                            C58RoadCard(road = road, testTagPrefix = testTagPrefix, onClick = { onSelectRoad(road) })
                         }
                     }
                 }
@@ -230,7 +239,7 @@ fun C58CorridorDataPanel(
                         h.osmId.toString().contains(q))
                 }
                 if (filtered.isEmpty()) {
-                    C58EmptyNotice("No extracted Route C58 houses matched. Tap SYNC SECTOR to extract.", Modifier.weight(1f))
+                    C58EmptyNotice("No extracted ${bundle.metadata.routeName} houses matched.", Modifier.weight(1f))
                 } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
@@ -239,8 +248,8 @@ fun C58CorridorDataPanel(
                         items(filtered, key = { it.osmId }) { house ->
                             C58HouseCard(
                                 house = house,
-                                onMapFocus = { onSelectHouseMap(house) },
-                                on3dFocus = { onSelectHouse3d(house) }
+                                testTagPrefix = testTagPrefix,
+                                onMapFocus = { onSelectHouseMap(house) }
                             )
                         }
                     }
@@ -251,7 +260,7 @@ fun C58CorridorDataPanel(
                     q.isEmpty() || it.name.lowercase().contains(q) || it.category.lowercase().contains(q)
                 }
                 if (filtered.isEmpty()) {
-                    C58EmptyNotice("No extracted Route C58 POIs matched.", Modifier.weight(1f))
+                    C58EmptyNotice("No extracted ${bundle.metadata.routeName} POIs matched.", Modifier.weight(1f))
                 } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
@@ -271,6 +280,7 @@ fun C58CorridorDataPanel(
 private fun C58MetadataSummaryList(
     bundle: C58CorridorBundle,
     selectedSector: Int,
+    totalsSummaryLines: List<Pair<String, String>>,
     modifier: Modifier = Modifier
 ) {
     val sum = bundle.summary
@@ -279,25 +289,35 @@ private fun C58MetadataSummaryList(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item {
-            C58InfoCard("NON-BOX 3.0 KM CORRIDOR RIBBON (±1.5 KM CENTERLINE OFFSET)") {
-                C58KeyVal("Geometry", "Curved Swath Ribbon (NOT a rectangular box)")
-                C58KeyVal("Corridor Span", "${"%.2f".format(sum.totalLengthKm)} km (Magadi -> Bomas)")
-                C58KeyVal("Ribbon Width", "1.5 km Left + 1.5 km Right = ${"%.1f".format(sum.fullWidthKm)} km")
-                C58KeyVal("Corridor Area", "${"%.1f".format(sum.corridorAreaKm2)} km² (1m zoomable UTM grid)")
-                C58KeyVal("Centerline Source", if (meta.isLiveOsmCenterline) "Live OSM C58 (${sum.centerlinePoints} pts)" else "C58 Spline (${sum.centerlinePoints} pts)")
-                C58KeyVal("Projection", meta.crsProjected)
-                C58KeyVal("Sectors Synced", if (meta.extractedSectors.isEmpty()) "None yet (tap SYNC SECTOR)" else meta.extractedSectors.joinToString(", ") { "S$it" })
+        if (totalsSummaryLines.isNotEmpty()) {
+            item {
+                C58InfoCard("STREAMING CORRIDOR PACK & MANIFEST TOTALS") {
+                    for ((k, v) in totalsSummaryLines) {
+                        C58KeyVal(k, v)
+                    }
+                }
             }
         }
         item {
-            val secTitle = if (selectedSector == 0) "ALL C58 SECTORS" else bundle.sectors.getOrNull(selectedSector - 1)?.title ?: "S$selectedSector"
-            C58InfoCard("EXTRACTED INVENTORY ($secTitle)") {
-                C58KeyVal("Corridor Houses", "${meta.houseCount} total (L: ${meta.leftSideHouseCount} | R: ${meta.rightSideHouseCount})")
+            val routeLabel = meta.routeName.substringBefore(" (").ifBlank { "Corridor" }
+            C58InfoCard("NON-BOX 3.0 KM CORRIDOR RIBBON (±1.5 KM CENTERLINE OFFSET)") {
+                C58KeyVal("Geometry", "Curved Swath Ribbon (NOT a rectangular box)")
+                C58KeyVal("Corridor Span", "${"%.2f".format(sum.totalLengthKm)} km • ${bundle.sectors.size} named sections")
+                C58KeyVal("Ribbon Width", "1.5 km Left + 1.5 km Right = ${"%.1f".format(sum.fullWidthKm)} km")
+                C58KeyVal("Corridor Area", "${"%.1f".format(sum.corridorAreaKm2)} km² (1m zoomable UTM grid)")
+                C58KeyVal("Centerline Source", if (meta.isLiveOsmCenterline) "Live OSM $routeLabel (${sum.centerlinePoints} pts)" else "$routeLabel Spline (${sum.centerlinePoints} pts)")
+                C58KeyVal("Projection", meta.crsProjected)
+                C58KeyVal("Sectors Synced", if (meta.extractedSectors.isEmpty()) "None yet" else meta.extractedSectors.joinToString(", ") { "S$it" })
+            }
+        }
+        item {
+            val secTitle = if (selectedSector == 0) "ALL SECTORS (${bundle.sectors.size})" else bundle.sectors.getOrNull(selectedSector - 1)?.title ?: "S$selectedSector"
+            C58InfoCard("ACTIVE LOADED INVENTORY ($secTitle)") {
+                C58KeyVal("Loaded Buildings", "${meta.houseCount} total (L: ${meta.leftSideHouseCount} | R: ${meta.rightSideHouseCount})")
                 C58KeyVal("House Footprint", "${"%.0f".format(meta.totalHouseAreaM2)} m²")
-                C58KeyVal("Corridor Roads", "${meta.roadCount} ways (${"%.2f".format(meta.totalRoadLengthKm)} km)")
-                C58KeyVal("Water Polygons", "${meta.waterCount} basins / salt pans")
-                C58KeyVal("Corridor POIs", "${meta.poiCount} named landmarks")
+                C58KeyVal("Loaded Roads", "${meta.roadCount} ways (${"%.2f".format(meta.totalRoadLengthKm)} km)")
+                C58KeyVal("Water & Rivers", "${meta.waterCount} basins • ${meta.waterwayCount} rivers/streams")
+                C58KeyVal("Loaded POIs", "${meta.poiCount} named landmarks")
                 C58KeyVal("Elevation ASL", "${"%.1f".format(meta.elevMinM)}m .. ${"%.1f".format(meta.elevMaxM)}m (Mean ${"%.1f".format(meta.elevMeanM)}m)")
                 C58KeyVal("DEM Native Res", "${"%.1f".format(meta.demResolutionM)} m/px -> 1m C++ Bicubic")
                 val v2Houses = bundle.houses
@@ -313,7 +333,7 @@ private fun C58MetadataSummaryList(
 }
 
 @Composable
-private fun C58RoadCard(road: C58ExtractedRoad, onClick: () -> Unit) {
+private fun C58RoadCard(road: C58ExtractedRoad, testTagPrefix: String, onClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = DarkSurface,
@@ -321,7 +341,7 @@ private fun C58RoadCard(road: C58ExtractedRoad, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .testTag("c58_road_card_${road.osmId}")
+            .testTag("${testTagPrefix}_road_card_${road.osmId}")
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -351,8 +371,8 @@ private fun C58RoadCard(road: C58ExtractedRoad, onClick: () -> Unit) {
 @Composable
 private fun C58HouseCard(
     house: C58ExtractedHouse,
-    onMapFocus: () -> Unit,
-    on3dFocus: () -> Unit
+    testTagPrefix: String,
+    onMapFocus: () -> Unit
 ) {
     val c = house.centroid
     val isLeft = c.lateralOffsetM < 0f
@@ -363,7 +383,7 @@ private fun C58HouseCard(
         border = BorderStroke(1.dp, DarkSurfaceHighlight),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("c58_house_card_${house.osmId}")
+            .testTag("${testTagPrefix}_house_card_${house.osmId}")
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -415,21 +435,14 @@ private fun C58HouseCard(
                 fontFamily = FontFamily.Monospace,
                 color = TextSecondary
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                OutlinedButton(
-                    onClick = onMapFocus,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("ZOOM 1M MAP", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
-                }
-                Button(
-                    onClick = on3dFocus,
-                    colors = ButtonDefaults.buttonColors(containerColor = LaserOrange.copy(alpha = 0.22f)),
-                    border = BorderStroke(1.dp, LaserOrange),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("VIEW IN 3D", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LaserOrange)
-                }
+            OutlinedButton(
+                onClick = onMapFocus,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .heightIn(min = 48.dp)
+            ) {
+                Text("ZOOM 1M MAP", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
             }
         }
     }

@@ -4,9 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,6 +23,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.MainAppView
 import com.example.ui.components.*
 import com.example.ui.theme.*
+import com.example.viewmodel.A8CorridorViewModel
 import com.example.viewmodel.AssetStudioViewModel
 import com.example.viewmodel.LangataRoadViewModel
 import com.example.viewmodel.MombasaBlocksViewModel
@@ -48,15 +49,16 @@ fun AssetStudioScreen(
         mainAppView == MainAppView.C58_CORRIDOR_3KM ||
         mainAppView == MainAppView.LANGATA_CORRIDOR_3KM ||
         mainAppView == MainAppView.MOMBASA_BLOCKS ||
+        mainAppView == MainAppView.A8_CORRIDOR_3KM ||
         mainAppView == MainAppView.KENYA_GRID_VIEW ||
         mainAppView == MainAppView.TERRAIN_VIEW
     val effectiveFullScreen = isFullScreenMap && isMapCapableView
 
-    BackHandler(enabled = drawerState.isOpen || effectiveFullScreen || mainAppView != MainAppView.TERRAIN_VIEW) {
+    BackHandler(enabled = drawerState.isOpen || effectiveFullScreen || mainAppView != MainAppView.MAGADI_TOWN_3X5) {
         when {
             drawerState.isOpen -> coroutineScope.launch { drawerState.close() }
             effectiveFullScreen -> isFullScreenMap = false
-            else -> viewModel.setMainAppView(MainAppView.TERRAIN_VIEW)
+            else -> viewModel.setMainAppView(MainAppView.MAGADI_TOWN_3X5)
         }
     }
 
@@ -130,6 +132,7 @@ fun AssetStudioScreen(
                                             MainAppView.C58_CORRIDOR_3KM -> CyberCyan
                                             MainAppView.LANGATA_CORRIDOR_3KM -> NeonLime
                                             MainAppView.MOMBASA_BLOCKS -> CyberCyan
+                                            MainAppView.A8_CORRIDOR_3KM -> LaserOrange
                                             MainAppView.KENYA_GRID_VIEW -> CyberCyan
                                             MainAppView.TERRAIN_VIEW -> CyberCyan
                                             MainAppView.ROAD_VIEW -> NeonLime
@@ -158,15 +161,23 @@ fun AssetStudioScreen(
 
                             IconButton(
                                 onClick = {
-                                    val allViews = MainAppView.values()
-                                    val nextIndex = (allViews.indexOf(mainAppView) + 1) % allViews.size
-                                    viewModel.setMainAppView(allViews[nextIndex])
+                                    val mapViews = listOf(
+                                        MainAppView.MAGADI_TOWN_3X5,
+                                        MainAppView.C58_CORRIDOR_3KM,
+                                        MainAppView.LANGATA_CORRIDOR_3KM,
+                                        MainAppView.MOMBASA_BLOCKS,
+                                        MainAppView.A8_CORRIDOR_3KM,
+                                        MainAppView.KENYA_GRID_VIEW
+                                    )
+                                    val curIdx = mapViews.indexOf(mainAppView)
+                                    val nextView = mapViews[(if (curIdx >= 0) curIdx + 1 else 0) % mapViews.size]
+                                    viewModel.setMainAppView(nextView)
                                 },
                                 modifier = Modifier.testTag("top_bar_switch_view_btn")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.ViewInAr,
-                                    contentDescription = "Cycle Screen",
+                                    imageVector = Icons.Default.Layers,
+                                    contentDescription = "Cycle Binary Map Dataset",
                                     tint = CyberCyan
                                 )
                             }
@@ -217,6 +228,14 @@ fun AssetStudioScreen(
                     MainAppView.MOMBASA_BLOCKS -> {
                         MagadiTownScreen(
                             magadiViewModel = viewModel<MombasaBlocksViewModel>(),
+                            modifier = Modifier.fillMaxSize(),
+                            isFullScreenMap = effectiveFullScreen,
+                            onToggleFullScreenMap = { isFullScreenMap = it }
+                        )
+                    }
+                    MainAppView.A8_CORRIDOR_3KM -> {
+                        A8CorridorScreen(
+                            a8ViewModel = viewModel<A8CorridorViewModel>(),
                             modifier = Modifier.fillMaxSize(),
                             isFullScreenMap = effectiveFullScreen,
                             onToggleFullScreenMap = { isFullScreenMap = it }

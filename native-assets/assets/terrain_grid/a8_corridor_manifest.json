@@ -1,0 +1,549 @@
+{
+  "corridor": "Kenya Route A8 (Mombasa - Malaba)",
+  "corridor_id": 2,
+  "half_width_m": 1500.0,
+  "total_length_km": 900.133,
+  "sections": [
+    {
+      "index": 1,
+      "short_label": "S1 (0-33km)",
+      "title": "Mombasa Island -> Miritini & Mariakani",
+      "road_class": "A8 Coast",
+      "start_km": 0.0,
+      "end_km": 32.624
+    },
+    {
+      "index": 2,
+      "short_label": "S2 (33-119km)",
+      "title": "Mariakani -> Samburu & Mackinnon Rd",
+      "road_class": "A8 Taru Plain",
+      "start_km": 32.624,
+      "end_km": 118.503
+    },
+    {
+      "index": 3,
+      "short_label": "S3 (119-201km)",
+      "title": "Voi -> Tsavo River Corridor",
+      "road_class": "A8 Tsavo",
+      "start_km": 118.503,
+      "end_km": 200.789
+    },
+    {
+      "index": 4,
+      "short_label": "S4 (201-330km)",
+      "title": "Mtito Andei -> Kibwezi",
+      "road_class": "A8 Makueni",
+      "start_km": 200.789,
+      "end_km": 329.687
+    },
+    {
+      "index": 5,
+      "short_label": "S5 (330-457km)",
+      "title": "Emali -> Athi River & Mlolongo",
+      "road_class": "A8 Machakos",
+      "start_km": 329.687,
+      "end_km": 456.99
+    },
+    {
+      "index": 6,
+      "short_label": "S6 A8/E (457-480km)",
+      "title": "JKIA -> Nairobi Expressway (A8/E)",
+      "road_class": "A8/E Nairobi Expressway",
+      "start_km": 456.99,
+      "end_km": 480.35
+    },
+    {
+      "index": 7,
+      "short_label": "S7 (480-529km)",
+      "title": "Waiyaki Way -> Limuru Escarpment",
+      "road_class": "A8 Kikuyu-Escarpment",
+      "start_km": 480.35,
+      "end_km": 528.814
+    },
+    {
+      "index": 8,
+      "short_label": "S8 (529-640km)",
+      "title": "Naivasha -> Gilgil & Nakuru",
+      "road_class": "A8 Rift Valley",
+      "start_km": 528.814,
+      "end_km": 639.742
+    },
+    {
+      "index": 9,
+      "short_label": "S9 A8N (640-817km)",
+      "title": "Timboroa -> Eldoret Bypass (A8 North)",
+      "road_class": "A8 North Eldoret Bypass",
+      "start_km": 639.742,
+      "end_km": 816.977
+    },
+    {
+      "index": 10,
+      "short_label": "S10 (817-900km)",
+      "title": "Webuye -> Bungoma & Malaba Border",
+      "road_class": "A8 Western Border",
+      "start_km": 816.977,
+      "end_km": 900.133
+    }
+  ],
+  "segments": [
+    {
+      "index": 1,
+      "label": "A8 Seg 01",
+      "title": "Route A8 Seg 01 (0-10km): Mombasa Island -> Miritini & Mariakani (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_01.bin",
+      "byte_size": 4373131,
+      "start_km": 0.0,
+      "end_km": 10.0,
+      "length_km": 10.0,
+      "sector_ids": [
+        1
+      ],
+      "road_count": 2386,
+      "house_count": 13856,
+      "water_count": 4,
+      "waterway_count": 8,
+      "poi_count": 925
+    },
+    {
+      "index": 2,
+      "label": "A8 Seg 02",
+      "title": "Route A8 Seg 02 (10-33km): Mombasa Island -> Samburu & Mackinnon Rd (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_02.bin",
+      "byte_size": 3939896,
+      "start_km": 10.0,
+      "end_km": 33.0,
+      "length_km": 23.0,
+      "sector_ids": [
+        1,
+        2
+      ],
+      "road_count": 1660,
+      "house_count": 12359,
+      "water_count": 6,
+      "waterway_count": 7,
+      "poi_count": 149
+    },
+    {
+      "index": 3,
+      "label": "A8 Seg 03",
+      "title": "Route A8 Seg 03 (33-288km): Mariakani -> Kibwezi (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_03.bin",
+      "byte_size": 4308832,
+      "start_km": 33.0,
+      "end_km": 288.0,
+      "length_km": 255.0,
+      "sector_ids": [
+        2,
+        3,
+        4
+      ],
+      "road_count": 2016,
+      "house_count": 12144,
+      "water_count": 27,
+      "waterway_count": 50,
+      "poi_count": 249
+    },
+    {
+      "index": 4,
+      "label": "A8 Seg 04",
+      "title": "Route A8 Seg 04 (288-429km): Mtito Andei -> Athi River & Mlolongo (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_04.bin",
+      "byte_size": 4142966,
+      "start_km": 288.0,
+      "end_km": 429.0,
+      "length_km": 141.0,
+      "sector_ids": [
+        4,
+        5
+      ],
+      "road_count": 1177,
+      "house_count": 12549,
+      "water_count": 18,
+      "waterway_count": 47,
+      "poi_count": 134
+    },
+    {
+      "index": 5,
+      "label": "A8 Seg 05",
+      "title": "Route A8 Seg 05 (429-472km): Emali -> Nairobi Expressway (A8/E) [incl. Nairobi Expressway A8/E] (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_05.bin",
+      "byte_size": 4804822,
+      "start_km": 429.0,
+      "end_km": 471.688,
+      "length_km": 42.688,
+      "sector_ids": [
+        5,
+        6
+      ],
+      "road_count": 4383,
+      "house_count": 13614,
+      "water_count": 17,
+      "waterway_count": 54,
+      "poi_count": 2143
+    },
+    {
+      "index": 6,
+      "label": "A8 Seg 06",
+      "title": "Route A8 Seg 06 (472-477km): JKIA -> Nairobi Expressway (A8/E) [incl. Nairobi Expressway A8/E] (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_06.bin",
+      "byte_size": 3732912,
+      "start_km": 471.688,
+      "end_km": 477.0,
+      "length_km": 5.312,
+      "sector_ids": [
+        6
+      ],
+      "road_count": 3852,
+      "house_count": 10145,
+      "water_count": 33,
+      "waterway_count": 45,
+      "poi_count": 2250
+    },
+    {
+      "index": 7,
+      "label": "A8 Seg 07",
+      "title": "Route A8 Seg 07 (477-482km): JKIA -> Limuru Escarpment [incl. Nairobi Expressway A8/E] (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_07.bin",
+      "byte_size": 4027096,
+      "start_km": 477.0,
+      "end_km": 482.0,
+      "length_km": 5.0,
+      "sector_ids": [
+        6,
+        7
+      ],
+      "road_count": 2531,
+      "house_count": 12113,
+      "water_count": 1,
+      "waterway_count": 28,
+      "poi_count": 884
+    },
+    {
+      "index": 8,
+      "label": "A8 Seg 08",
+      "title": "Route A8 Seg 08 (482-485km): Waiyaki Way -> Limuru Escarpment (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_08.bin",
+      "byte_size": 4442339,
+      "start_km": 482.0,
+      "end_km": 485.0,
+      "length_km": 3.0,
+      "sector_ids": [
+        7
+      ],
+      "road_count": 814,
+      "house_count": 15843,
+      "water_count": 7,
+      "waterway_count": 8,
+      "poi_count": 473
+    },
+    {
+      "index": 9,
+      "label": "A8 Seg 09",
+      "title": "Route A8 Seg 09 (485-490km): Waiyaki Way -> Limuru Escarpment (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_09.bin",
+      "byte_size": 3463823,
+      "start_km": 485.0,
+      "end_km": 490.0,
+      "length_km": 5.0,
+      "sector_ids": [
+        7
+      ],
+      "road_count": 1178,
+      "house_count": 11799,
+      "water_count": 3,
+      "waterway_count": 18,
+      "poi_count": 279
+    },
+    {
+      "index": 10,
+      "label": "A8 Seg 10",
+      "title": "Route A8 Seg 10 (490-505km): Waiyaki Way -> Limuru Escarpment (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_10.bin",
+      "byte_size": 3957539,
+      "start_km": 490.0,
+      "end_km": 505.0,
+      "length_km": 15.0,
+      "sector_ids": [
+        7
+      ],
+      "road_count": 2331,
+      "house_count": 12690,
+      "water_count": 3,
+      "waterway_count": 12,
+      "poi_count": 256
+    },
+    {
+      "index": 11,
+      "label": "A8 Seg 11",
+      "title": "Route A8 Seg 11 (505-544km): Waiyaki Way -> Gilgil & Nakuru (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_11.bin",
+      "byte_size": 4286479,
+      "start_km": 505.0,
+      "end_km": 544.0,
+      "length_km": 39.0,
+      "sector_ids": [
+        7,
+        8
+      ],
+      "road_count": 1992,
+      "house_count": 13754,
+      "water_count": 16,
+      "waterway_count": 35,
+      "poi_count": 308
+    },
+    {
+      "index": 12,
+      "label": "A8 Seg 12",
+      "title": "Route A8 Seg 12 (544-557km): Naivasha -> Gilgil & Nakuru (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_12.bin",
+      "byte_size": 4778268,
+      "start_km": 544.0,
+      "end_km": 557.0,
+      "length_km": 13.0,
+      "sector_ids": [
+        8
+      ],
+      "road_count": 955,
+      "house_count": 16828,
+      "water_count": 1,
+      "waterway_count": 0,
+      "poi_count": 55
+    },
+    {
+      "index": 13,
+      "label": "A8 Seg 13",
+      "title": "Route A8 Seg 13 (557-567km): Naivasha -> Gilgil & Nakuru (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_13.bin",
+      "byte_size": 3267343,
+      "start_km": 557.0,
+      "end_km": 567.0,
+      "length_km": 10.0,
+      "sector_ids": [
+        8
+      ],
+      "road_count": 665,
+      "house_count": 11456,
+      "water_count": 2,
+      "waterway_count": 1,
+      "poi_count": 170
+    },
+    {
+      "index": 14,
+      "label": "A8 Seg 14",
+      "title": "Route A8 Seg 14 (567-600km): Naivasha -> Gilgil & Nakuru (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_14.bin",
+      "byte_size": 4130516,
+      "start_km": 567.0,
+      "end_km": 600.0,
+      "length_km": 33.0,
+      "sector_ids": [
+        8
+      ],
+      "road_count": 650,
+      "house_count": 14497,
+      "water_count": 1,
+      "waterway_count": 5,
+      "poi_count": 126
+    },
+    {
+      "index": 15,
+      "label": "A8 Seg 15",
+      "title": "Route A8 Seg 15 (600-619km): Naivasha -> Gilgil & Nakuru (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_15.bin",
+      "byte_size": 4470816,
+      "start_km": 600.0,
+      "end_km": 619.0,
+      "length_km": 19.0,
+      "sector_ids": [
+        8
+      ],
+      "road_count": 690,
+      "house_count": 15667,
+      "water_count": 4,
+      "waterway_count": 131,
+      "poi_count": 119
+    },
+    {
+      "index": 16,
+      "label": "A8 Seg 16",
+      "title": "Route A8 Seg 16 (619-628km): Naivasha -> Gilgil & Nakuru (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_16.bin",
+      "byte_size": 4120171,
+      "start_km": 619.0,
+      "end_km": 628.0,
+      "length_km": 9.0,
+      "sector_ids": [
+        8
+      ],
+      "road_count": 872,
+      "house_count": 13599,
+      "water_count": 18,
+      "waterway_count": 1070,
+      "poi_count": 416
+    },
+    {
+      "index": 17,
+      "label": "A8 Seg 17",
+      "title": "Route A8 Seg 17 (628-634km): Naivasha -> Gilgil & Nakuru (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_17.bin",
+      "byte_size": 3814301,
+      "start_km": 628.0,
+      "end_km": 634.0,
+      "length_km": 6.0,
+      "sector_ids": [
+        8
+      ],
+      "road_count": 864,
+      "house_count": 13276,
+      "water_count": 1,
+      "waterway_count": 379,
+      "poi_count": 230
+    },
+    {
+      "index": 18,
+      "label": "A8 Seg 18",
+      "title": "Route A8 Seg 18 (634-653km): Naivasha -> Eldoret Bypass (A8 North) (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_18.bin",
+      "byte_size": 3900617,
+      "start_km": 634.0,
+      "end_km": 653.0,
+      "length_km": 19.0,
+      "sector_ids": [
+        8,
+        9
+      ],
+      "road_count": 736,
+      "house_count": 13674,
+      "water_count": 2,
+      "waterway_count": 7,
+      "poi_count": 55
+    },
+    {
+      "index": 19,
+      "label": "A8 Seg 19",
+      "title": "Route A8 Seg 19 (653-682km): Timboroa -> Eldoret Bypass (A8 North) (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_19.bin",
+      "byte_size": 4213183,
+      "start_km": 653.0,
+      "end_km": 682.0,
+      "length_km": 29.0,
+      "sector_ids": [
+        9
+      ],
+      "road_count": 488,
+      "house_count": 14654,
+      "water_count": 3,
+      "waterway_count": 7,
+      "poi_count": 132
+    },
+    {
+      "index": 20,
+      "label": "A8 Seg 20",
+      "title": "Route A8 Seg 20 (682-731km): Timboroa -> Eldoret Bypass (A8 North) (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_20.bin",
+      "byte_size": 4091065,
+      "start_km": 682.0,
+      "end_km": 731.0,
+      "length_km": 49.0,
+      "sector_ids": [
+        9
+      ],
+      "road_count": 820,
+      "house_count": 13674,
+      "water_count": 5,
+      "waterway_count": 3,
+      "poi_count": 48
+    },
+    {
+      "index": 21,
+      "label": "A8 Seg 21",
+      "title": "Route A8 Seg 21 (731-776km): Timboroa -> Eldoret Bypass (A8 North) (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_21.bin",
+      "byte_size": 4376955,
+      "start_km": 731.0,
+      "end_km": 776.0,
+      "length_km": 45.0,
+      "sector_ids": [
+        9
+      ],
+      "road_count": 1614,
+      "house_count": 13820,
+      "water_count": 3,
+      "waterway_count": 12,
+      "poi_count": 378
+    },
+    {
+      "index": 22,
+      "label": "A8 Seg 22",
+      "title": "Route A8 Seg 22 (776-836km): Timboroa -> Bungoma & Malaba Border (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_22.bin",
+      "byte_size": 4641436,
+      "start_km": 776.0,
+      "end_km": 836.0,
+      "length_km": 60.0,
+      "sector_ids": [
+        9,
+        10
+      ],
+      "road_count": 2732,
+      "house_count": 12503,
+      "water_count": 46,
+      "waterway_count": 153,
+      "poi_count": 266
+    },
+    {
+      "index": 23,
+      "label": "A8 Seg 23",
+      "title": "Route A8 Seg 23 (836-860km): Webuye -> Bungoma & Malaba Border (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_23.bin",
+      "byte_size": 4051308,
+      "start_km": 836.0,
+      "end_km": 860.0,
+      "length_km": 24.0,
+      "sector_ids": [
+        10
+      ],
+      "road_count": 811,
+      "house_count": 12884,
+      "water_count": 10,
+      "waterway_count": 22,
+      "poi_count": 73
+    },
+    {
+      "index": 24,
+      "label": "A8 Seg 24",
+      "title": "Route A8 Seg 24 (860-868km): Webuye -> Bungoma & Malaba Border (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_24.bin",
+      "byte_size": 4752614,
+      "start_km": 860.0,
+      "end_km": 868.0,
+      "length_km": 8.0,
+      "sector_ids": [
+        10
+      ],
+      "road_count": 366,
+      "house_count": 16616,
+      "water_count": 2,
+      "waterway_count": 15,
+      "poi_count": 54
+    },
+    {
+      "index": 25,
+      "label": "A8 Seg 25",
+      "title": "Route A8 Seg 25 (868-900km): Webuye -> Bungoma & Malaba Border (\u00b11.5 km)",
+      "asset_path": "terrain_grid/a8_corridor_seg_25.bin",
+      "byte_size": 3532141,
+      "start_km": 868.0,
+      "end_km": 900.133,
+      "length_km": 32.133,
+      "sector_ids": [
+        10
+      ],
+      "road_count": 552,
+      "house_count": 11522,
+      "water_count": 11,
+      "waterway_count": 52,
+      "poi_count": 201
+    }
+  ]
+}

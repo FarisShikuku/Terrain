@@ -27,11 +27,14 @@ float catmullRom(float p0, float p1, float p2, float p3, float t) {
 C58CorridorEngine& C58CorridorEngine::getInstance(int corridorId) {
     static C58CorridorEngine instance0(0);
     static C58CorridorEngine instance1(1);
-    return (corridorId == 1) ? instance1 : instance0;
+    static C58CorridorEngine instance2(2);
+    if (corridorId == 1) return instance1;
+    if (corridorId == 2) return instance2;
+    return instance0;
 }
 
 C58CorridorEngine::C58CorridorEngine(int corridorId) : m_corridorId(corridorId) {
-    m_lakeLevelAslM = (corridorId == 1) ? 1672.0f : 602.5f;
+    m_lakeLevelAslM = (corridorId == 1) ? 1672.0f : ((corridorId == 2) ? 0.4f : 602.5f);
     setCenterline(getDefaultCenterlineLatLon());
 }
 
@@ -64,7 +67,7 @@ void C58CorridorEngine::latLonToUtm37S(double lat, double lon, double& outEastin
     double northingRaw = k0 * (M + N * tanP * (A * A / 2.0
         + (5.0 - T + 9.0 * C + 4.0 * C * C) * std::pow(A, 4) / 24.0
         + (61.0 - 58.0 * T + T * T + 600.0 * C - 330.0 * ep2) * std::pow(A, 6) / 720.0));
-    outNorthing = (lat < 0.0) ? (10000000.0 + northingRaw) : northingRaw;
+    outNorthing = 10000000.0 + northingRaw;
 }
 
 void C58CorridorEngine::utm37SToLatLon(double easting, double northing, double& outLat, double& outLon) const {
@@ -143,10 +146,37 @@ std::vector<double> C58CorridorEngine::getDefaultCenterlineLatLon() const {
         {-1.30920, 36.82120}, // Madaraka / Strathmore Approach
         {-1.30483, 36.82625}  // Nyayo / Lusaka Roundabout
     };
-    const Anchor* anchors = (m_corridorId == 1) ? kLangataAnchors : kC58Anchors;
+    static const Anchor kA8Anchors[] = {
+        {-4.0585, 39.6726}, // Mombasa Island / Treasury Square
+        {-3.9970, 39.5600}, // Changamwe / Miritini
+        {-3.8610, 39.4740}, // Mariakani
+        {-3.6630, 39.0600}, // Samburu / Mackinnon Road
+        {-3.3960, 38.5560}, // Voi
+        {-2.6890, 38.1670}, // Mtito Andei
+        {-2.4160, 37.9670}, // Kibwezi
+        {-2.0780, 37.4690}, // Emali
+        {-1.4720, 36.9930}, // Mlolongo / Athi River
+        {-1.3450, 36.8980}, // JKIA / Nairobi Expressway (A8/E)
+        {-1.2880, 36.8200}, // Nairobi CBD / Expressway Westlands
+        {-1.2460, 36.7350}, // Waiyaki Way / Kangemi
+        {-1.1130, 36.6470}, // Limuru / Kijabe Escarpment
+        {-0.7160, 36.4320}, // Naivasha
+        {-0.4950, 36.3180}, // Gilgil
+        {-0.2830, 36.0710}, // Nakuru CBD
+        {0.0560, 35.6750},  // Mau Summit / Timboroa
+        {0.5140, 35.2690},  // Eldoret Bypass (A8 North)
+        {0.6140, 34.7720},  // Webuye
+        {0.5690, 34.5580},  // Bungoma / Kanduyi
+        {0.6360, 34.2706}   // Malaba One-Stop Border Post
+    };
+    const Anchor* anchors = (m_corridorId == 1)
+        ? kLangataAnchors
+        : ((m_corridorId == 2) ? kA8Anchors : kC58Anchors);
     const int n = (m_corridorId == 1)
         ? static_cast<int>(sizeof(kLangataAnchors) / sizeof(kLangataAnchors[0]))
-        : static_cast<int>(sizeof(kC58Anchors) / sizeof(kC58Anchors[0]));
+        : ((m_corridorId == 2)
+            ? static_cast<int>(sizeof(kA8Anchors) / sizeof(kA8Anchors[0]))
+            : static_cast<int>(sizeof(kC58Anchors) / sizeof(kC58Anchors[0])));
     std::vector<double> out;
     out.reserve((n - 1) * 5 * 2 + 2);
     for (int i = 0; i < n - 1; ++i) {
@@ -313,6 +343,13 @@ C58ProjectionResult C58CorridorEngine::projectUtmPointUnlocked(double utmE, doub
     for (int i = 0; i < n - 1; ++i) {
         const auto& a = m_centerline[i];
         const auto& b = m_centerline[i + 1];
+        double minSegE = std::min(a.utmEast, b.utmEast);
+        double maxSegE = std::max(a.utmEast, b.utmEast);
+        double minSegN = std::min(a.utmNorth, b.utmNorth);
+        double maxSegN = std::max(a.utmNorth, b.utmNorth);
+        double deBox = (utmE < minSegE) ? (minSegE - utmE) : ((utmE > maxSegE) ? (utmE - maxSegE) : 0.0);
+        double dnBox = (utmN < minSegN) ? (minSegN - utmN) : ((utmN > maxSegN) ? (utmN - maxSegN) : 0.0);
+        if (deBox * deBox + dnBox * dnBox >= bestDistSq) continue;
         double dx = b.utmEast - a.utmEast;
         double dy = b.utmNorth - a.utmNorth;
         double segLenSq = dx * dx + dy * dy;
@@ -548,6 +585,23 @@ float C58CorridorEngine::fbmNoise(float x, float y, int octaves, float lacunarit
 }
 
 float C58CorridorEngine::computeBaselineProfileElev(double chainageM, float offsetM) const {
+    if (m_corridorId == 2) {
+        double km = std::clamp(chainageM / 1000.0, 0.0, 960.0);
+        double roadElev = 15.0;
+        if (km < 30.0) roadElev = 10.0 + (km / 30.0) * 185.0;
+        else if (km < 160.0) roadElev = 195.0 + ((km - 30.0) / 130.0) * 385.0;
+        else if (km < 350.0) roadElev = 580.0 + ((km - 160.0) / 190.0) * 570.0;
+        else if (km < 475.0) roadElev = 1150.0 + ((km - 350.0) / 125.0) * 525.0;
+        else if (km < 540.0) roadElev = 1675.0 + ((km - 475.0) / 65.0) * 600.0;
+        else if (km < 630.0) roadElev = 2275.0 - ((km - 540.0) / 90.0) * 425.0;
+        else if (km < 710.0) roadElev = 1850.0 + ((km - 630.0) / 80.0) * 860.0;
+        else if (km < 790.0) roadElev = 2710.0 - ((km - 710.0) / 80.0) * 620.0;
+        else roadElev = 2090.0 - ((km - 790.0) / 170.0) * 910.0;
+        float absOff = std::abs(offsetM);
+        float roadMask = 1.0f - std::clamp((absOff - 8.0f) / 26.0f, 0.0f, 1.0f);
+        float micro = (fbmNoise(static_cast<float>(km * 0.4), offsetM * 0.002f, 4, 2.0f, 0.5f) - 0.5f) * 24.0f;
+        return static_cast<float>(roadElev) + micro * (1.0f - roadMask * 0.9f);
+    }
     if (m_corridorId == 1 || m_lakeLevelAslM >= 750.0f) {
         double km = std::clamp(chainageM / 1000.0, 0.0, 18.0);
         double roadElev = 1835.0 - km * 10.2;
@@ -664,7 +718,7 @@ void C58CorridorEngine::evaluateWaterAndElevation(
     bool inWaterPoly = isUtmInWaterPolygon(utmE, utmN, isSaltPan, polyDepthFactor);
 
     if (inWaterPoly) {
-        if (m_lakeLevelAslM >= 750.0f) {
+        if (m_lakeLevelAslM >= 750.0f || (m_corridorId == 2 && land > m_lakeLevelAslM + 12.0f)) {
             float depth = isSaltPan ? 0.8f : 1.6f;
             outElevM = land - depth;
             outWaterDepthM = depth;
@@ -740,7 +794,9 @@ std::vector<float> C58CorridorEngine::sampleUtmRaster(
 
     double spanE = std::max(1.0, maxUtmE - minUtmE);
     double spanN = std::max(1.0, maxUtmN - minUtmN);
-    double dSample = std::clamp(spanE / static_cast<double>(c), 1.0, 20.0);
+    double dxStep = spanE / static_cast<double>(std::max(1, c - 1));
+    double dyStep = spanN / static_cast<double>(std::max(1, r - 1));
+    double dSample = std::clamp(std::min(dxStep, dyStep), 1.0, 120.0);
 
     for (int row = 0; row < r; ++row) {
         double nCoord = minUtmN + (static_cast<double>(row) / static_cast<double>(r - 1)) * spanN;
@@ -758,12 +814,13 @@ std::vector<float> C58CorridorEngine::sampleUtmRaster(
                 float eE = sampleElevationAtUtmUnlocked(eCoord + dSample, nCoord);
                 float eS = sampleElevationAtUtmUnlocked(eCoord, nCoord - dSample);
                 float eN = sampleElevationAtUtmUnlocked(eCoord, nCoord + dSample);
-                float gx = (eE - eW) / static_cast<float>(2.0 * dSample);
-                float gy = (eN - eS) / static_cast<float>(2.0 * dSample);
+                // Enhanced NNW directional hillshade matching Magadi Town relief clarity
+                float gx = ((eE - eW) / static_cast<float>(2.0 * dSample)) * 3.2f;
+                float gy = ((eN - eS) / static_cast<float>(2.0 * dSample)) * 3.2f;
                 float nLen = std::sqrt(gx * gx + gy * gy + 1.0f);
                 float nx = -gx / nLen, ny = -gy / nLen, nz = 1.0f / nLen;
-                float dot = std::clamp(nx * (-0.52f) + ny * 0.56f + nz * 0.64f, 0.25f, 1.0f);
-                shade = 0.60f + 0.48f * dot;
+                float dot = nx * (-0.58f) + ny * 0.58f + nz * 0.57f;
+                shade = std::clamp(0.32f + 0.96f * dot, 0.28f, 1.30f);
             }
 
             size_t base = static_cast<size_t>((row * c + col) * 4);
@@ -960,7 +1017,7 @@ MagadiSceneMesh C58CorridorEngine::generateSector3dMesh(
 
             bool onRoad = isPointOnRoadUtm(pe, pn) || offAbs <= 22.0f;
             bool onBldg = isPointOnBuildingUtm(pe, pn);
-            const bool isLowBasin = m_lakeLevelAslM < 750.0f;
+            const bool isLowBasin = (m_corridorId == 0 && m_lakeLevelAslM < 750.0f);
             v.isWaterSurface = isWater[idx];
             v.isRoadSurface = (!v.isWaterSurface && onRoad);
             v.isMudSurface = isLowBasin && (!v.isWaterSurface && rawE <= m_lakeLevelAslM + 3.0f && s0 < 15000.0);
@@ -1078,7 +1135,7 @@ MagadiSceneMesh C58CorridorEngine::generateWindow1mMesh(
 
             bool onRoad = isPointOnRoadUtm(pe, pn) || std::abs(offsets[idx]) <= 5.5f;
             bool onBldg = isPointOnBuildingUtm(pe, pn);
-            const bool isLowBasin = m_lakeLevelAslM < 750.0f;
+            const bool isLowBasin = (m_corridorId == 0 && m_lakeLevelAslM < 750.0f);
             v.isWaterSurface = waters[idx];
             v.isRoadSurface = (!waters[idx] && onRoad);
             v.isMudSurface = isLowBasin && (!waters[idx] && std::abs(offsets[idx]) > HALF_WIDTH_M);

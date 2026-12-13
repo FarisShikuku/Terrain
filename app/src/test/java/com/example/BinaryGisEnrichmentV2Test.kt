@@ -534,4 +534,218 @@ class BinaryGisEnrichmentV2Test {
         )
         assertEquals("Combined Mombasa County fences must have 0 road overlaps/crossings", 0, collisions)
     }
+
+    @Test
+    fun testA8CorridorManifestAdaptiveSegmentsUnder5MbAndZeroRoadCollisions() {
+        val manifestFile = resolveAssetFile("a8_corridor_manifest.json")
+        val manifest = C58CorridorRepository.parseA8ManifestJson(manifestFile.readText())
+        assertTrue("Expected >= 2 adaptive A8 segments, got ${manifest.segments.size}", manifest.segments.size >= 2)
+        assertTrue("Expected 10 named A8 sections in manifest, got ${manifest.sections.size}", manifest.sections.size >= 8)
+
+        val allSectionTitlesInBin = HashSet<String>()
+        val allRoadRefsInBin = HashSet<String>()
+
+        if (manifest.segments.size >= 3) {
+            val spanBuckets = manifest.segments.map { kotlin.math.round(it.lengthKm / 10.0) }.toSet()
+            assertTrue(
+                "Expected density-adaptive unequal km spans across A8 segments, got ${manifest.segments.map { it.lengthKm }}",
+                spanBuckets.size >= 2
+            )
+        }
+
+        val combined = C58CorridorRepository.mergeC58SegmentStreamUnified(
+            segmentSequence = manifest.segments.asSequence().map { seg ->
+                val filename = seg.assetPath.substringAfterLast('/')
+                val binFile = resolveAssetFile(filename)
+                val byteSize = binFile.length()
+                assertTrue(
+                    "A8 segment ${seg.label} (${filename}) exceeds 5 MB limit: $byteSize bytes",
+                    byteSize in 1L..5_000_000L
+                )
+                if (manifest.segments.size >= 2) {
+                    assertTrue(
+                        "A8 segment ${seg.label} (${filename}) is too small/fragmented: $byteSize bytes",
+                        byteSize >= 1_500_000L
+                    )
+                }
+                binFile.readBytes()
+            },
+            dataset = CorridorDatasetId.A8_MOMBASA_MALABA,
+            manifestSections = manifest.sections,
+            combinedRouteName = CorridorDatasetId.A8_MOMBASA_MALABA.routeName,
+            perSegmentInspector = { idx, _, segBundle ->
+                val seg = manifest.segments[idx]
+                val filename = seg.assetPath.substringAfterLast('/')
+                assertTrue("Expected binary flag for ${seg.label}", segBundle.metadata.isBinaryServed)
+                assertTrue("Expected v4 named sections inside $filename", segBundle.sectors.isNotEmpty())
+                for (s in segBundle.sectors) {
+                    allSectionTitlesInBin.add("${s.shortLabel} ${s.title} ${s.roadClass}")
+                }
+                for (r in segBundle.roads) {
+                    if (r.ref.isNotBlank()) allRoadRefsInBin.add(r.ref)
+                }
+            }
+        ) ?: error("Failed to stream-merge A8 segments")
+
+        assertTrue(
+            "Expected Nairobi Expressway (A8/E) referenced inside .bin v4 sections: $allSectionTitlesInBin",
+            allSectionTitlesInBin.any { it.contains("A8/E") || it.contains("Expressway", ignoreCase = true) }
+        )
+        assertTrue(
+            "Expected Eldoret Bypass (A8 North) referenced inside .bin v4 sections: $allSectionTitlesInBin",
+            allSectionTitlesInBin.any { it.contains("A8 North") || it.contains("Eldoret Bypass", ignoreCase = true) }
+        )
+
+        assertTrue("Expected combined A8 binary flag", combined.metadata.isBinaryServed)
+        assertTrue(
+            "Expected full Mombasa-to-Malaba latitude span across Equator, got minLat=${combined.summary.minLat}, maxLat=${combined.summary.maxLat}",
+            combined.summary.minLat < -3.9 && combined.summary.maxLat > 0.5
+        )
+        assertTrue(
+            "Expected corridor span > 800 km, got ${combined.summary.totalLengthKm} km",
+            combined.summary.totalLengthKm > 800f
+        )
+        assertTrue(
+            "Expected coastal min elevation (-10..40m), got ${combined.metadata.elevMinM}",
+            combined.metadata.elevMinM in -10f..40f
+        )
+        assertTrue(
+            "Expected highland crest elevation (2200..2950m), got ${combined.metadata.elevMaxM}",
+            combined.metadata.elevMaxM in 2200f..2950f
+        )
+        assertTrue("Expected >= 50,000 houses in unified A8 corridor, got ${combined.houses.size}", combined.houses.size >= 50_000)
+        assertTrue("Expected >= 8,000 roads in unified A8 corridor, got ${combined.roads.size}", combined.roads.size >= 8_000)
+        assertTrue("Expected >= 100 waterways in unified A8 corridor, got ${combined.waterways.size}", combined.waterways.size >= 100)
+
+        val commercialKinds = HashSet<GisLandmarkKind>()
+        for (h in combined.houses) {
+            commercialKinds.add(classifyGisLandmark(h.buildingType, h.amenity, h.name).kind)
+        }
+        for (p in combined.pois) {
+            commercialKinds.add(classifyGisLandmark(p.category, "", p.name).kind)
+        }
+        assertTrue("Expected petrol stations in A8: $commercialKinds", GisLandmarkKind.PETROL_STATION in commercialKinds)
+        assertTrue("Expected supermarkets/malls in A8: $commercialKinds", GisLandmarkKind.SUPERMARKET_MALL in commercialKinds)
+        assertTrue("Expected warehouses in A8: $commercialKinds", GisLandmarkKind.WAREHOUSE_DEPOT in commercialKinds)
+        assertTrue("Expected markets in A8: $commercialKinds", GisLandmarkKind.MARKET_CENTER in commercialKinds)
+        assertTrue("Expected industrial facilities in A8: $commercialKinds", GisLandmarkKind.INDUSTRIAL_FACILITY in commercialKinds)
+        assertTrue("Expected factories in A8: $commercialKinds", GisLandmarkKind.FACTORY_INDUSTRIAL in commercialKinds)
+
+        val fenced = combined.houses.filter { it.hasFence }
+        assertTrue("Expected >= 5,000 fenced compounds in unified A8 corridor, got ${fenced.size}", fenced.size >= 5_000)
+        for (h in fenced) {
+            assertTrue("Fence height must be > 0 for A8 ${h.osmId}", h.fenceHeightM > 0f)
+            assertTrue("Fence polygon >= 3 pts for A8 ${h.osmId}", h.fencePolygon.size >= 3)
+            assertTrue("Every fenced structure must have a gate (A8 ${h.osmId})", h.hasGate)
+            assertNotNull("Gate coordinate must be populated (A8 ${h.osmId})", h.gateCoord)
+            val totalWallSegs = h.fencePolygon.indices.sumOf { i ->
+                val p0 = h.fencePolygon[i]
+                val p1 = h.fencePolygon[(i + 1) % h.fencePolygon.size]
+                splitFenceEdgeAroundGate(
+                    p0.utmEast.toFloat(), p0.utmNorth.toFloat(),
+                    p1.utmEast.toFloat(), p1.utmNorth.toFloat(),
+                    h.gateCoord?.utmEast?.toFloat(), h.gateCoord?.utmNorth?.toFloat(),
+                    h.gateWidthM
+                ).size
+            }
+            assertTrue("A8 fence ${h.osmId} should keep closed loop segments", totalWallSegs >= h.fencePolygon.size)
+        }
+
+        val (cellSizeM, grid) = buildRoadGrid(
+            combined.roads.map { r -> r.widthM to r.nodes.map { it.utmEast to it.utmNorth } }
+        )
+        val collisions = countRoadCollisionsForFences(
+            cellSizeM,
+            grid,
+            fenced.map { h -> h.fencePolygon.map { it.utmEast to it.utmNorth } }
+        )
+        assertEquals("Unified Route A8 fences must have 0 road overlaps/crossings", 0, collisions)
+    }
+
+    @Test
+    fun testA8CorridorSkeletonAndWindowedSegmentStreaming() {
+        val manifestFile = resolveAssetFile("a8_corridor_manifest.json")
+        val manifest = C58CorridorRepository.parseA8ManifestJson(manifestFile.readText())
+        assertEquals("Expected 25 A8 binary segments", 25, manifest.segments.size)
+
+        val bytesByIndex = HashMap<Int, ByteArray>(25)
+        for (seg in manifest.segments) {
+            val filename = seg.assetPath.substringAfterLast('/')
+            val binFile = resolveAssetFile(filename)
+            assertTrue("Expected ${filename} < 5MB", binFile.length() in 1L..5_000_000L)
+            val raw = binFile.readBytes()
+            assertEquals("Expected C58B magic header for ${filename}", "C58B", String(raw, 0, 4, Charsets.US_ASCII))
+            bytesByIndex[seg.index] = raw
+        }
+
+        val skeleton = C58CorridorRepository.buildA8SkeletonFromStream(
+            manifest = manifest,
+            readSegment = { seg -> bytesByIndex[seg.index] },
+            dataset = CorridorDatasetId.A8_MOMBASA_MALABA
+        ) ?: error("Skeleton build failed")
+
+        assertEquals(25, skeleton.segments.size)
+        assertEquals(0, skeleton.baseBundle.houses.size)
+        assertTrue("Expected >= 1500 overview arterial roads, got ${skeleton.baseBundle.roads.size}", skeleton.baseBundle.roads.size >= 1500)
+        assertTrue("Expected >= 200 overview water polygons, got ${skeleton.baseBundle.waterPolygons.size}", skeleton.baseBundle.waterPolygons.size >= 200)
+        assertTrue("Expected >= 400 overview towns/settlements, got ${skeleton.baseBundle.pois.size}", skeleton.baseBundle.pois.size >= 400)
+        assertTrue("Expected totalManifestHouses >= 300000, got ${skeleton.totalManifestHouses}", skeleton.totalManifestHouses >= 300_000)
+        assertTrue("Expected totalManifestRoads >= 35000, got ${skeleton.totalManifestRoads}", skeleton.totalManifestRoads >= 35_000)
+        assertNotNull("Expected unified DEM grid on skeleton", skeleton.baseBundle.demGrid)
+
+        // Sector 1 (Mombasa) should pick <= 3 segments near coastal start and load full local buildings & roads
+        val s1SegMeta = skeleton.segments.first()
+        val s1Indices = C58CorridorRepository.selectA8SegmentsForViewport(
+            skeleton = skeleton,
+            viewMinE = s1SegMeta.minUtmE,
+            viewMaxE = s1SegMeta.maxUtmE,
+            viewMinN = s1SegMeta.minUtmN,
+            viewMaxN = s1SegMeta.maxUtmN,
+            viewCenterE = s1SegMeta.centerUtmE,
+            viewCenterN = s1SegMeta.centerUtmN,
+            selectedSector = 1,
+            maxSegments = 3
+        )
+        assertTrue("Expected 1..3 segments for S1, got $s1Indices", s1Indices.size in 1..3)
+        assertTrue("Expected segment 1 selected for Mombasa, got $s1Indices", 1 in s1Indices)
+
+        val s1Window = C58CorridorRepository.composeA8WindowBundle(
+            skeleton = skeleton,
+            activeSegments = s1Indices.mapNotNull { idx ->
+                val meta = skeleton.segments.firstOrNull { it.entry.index == idx } ?: return@mapNotNull null
+                val raw = bytesByIndex[idx] ?: return@mapNotNull null
+                C58CorridorRepository.parseBinaryBytes(raw, CorridorDatasetId.A8_MOMBASA_MALABA, chainageOffsetM = meta.chainageOffsetM)
+            }
+        )
+        assertTrue("Expected >= 5,000 houses streamed for Mombasa window, got ${s1Window.houses.size}", s1Window.houses.size >= 5_000)
+        assertTrue("Expected >= 2,000 roads streamed for Mombasa window, got ${s1Window.roads.size}", s1Window.roads.size >= 2_000)
+        assertTrue("Expected fenced properties inside Mombasa window", s1Window.houses.any { it.hasFence && it.hasGate })
+
+        // Sector 6 (Nairobi Expressway) should pick central segments containing dense buildings
+        val s6Spec = skeleton.baseBundle.sectors.firstOrNull { it.index == 6 } ?: error("Missing S6 spec")
+        val s6Meta = skeleton.segments.firstOrNull { 6 in it.entry.sectorIds || it.chainageOffsetM >= s6Spec.startChainageM }
+            ?: error("Missing S6 segment")
+        val s6Indices = C58CorridorRepository.selectA8SegmentsForViewport(
+            skeleton = skeleton,
+            viewMinE = s6Meta.centerUtmE - 5000.0,
+            viewMaxE = s6Meta.centerUtmE + 5000.0,
+            viewMinN = s6Meta.centerUtmN - 5000.0,
+            viewMaxN = s6Meta.centerUtmN + 5000.0,
+            viewCenterE = s6Meta.centerUtmE,
+            viewCenterN = s6Meta.centerUtmN,
+            selectedSector = 6,
+            maxSegments = 3
+        )
+        assertTrue("Expected 1..3 segments for S6 Nairobi, got $s6Indices", s6Indices.size in 1..3)
+        val s6Window = C58CorridorRepository.composeA8WindowBundle(
+            skeleton = skeleton,
+            activeSegments = s6Indices.mapNotNull { idx ->
+                val meta = skeleton.segments.firstOrNull { it.entry.index == idx } ?: return@mapNotNull null
+                val raw = bytesByIndex[idx] ?: return@mapNotNull null
+                C58CorridorRepository.parseBinaryBytes(raw, CorridorDatasetId.A8_MOMBASA_MALABA, chainageOffsetM = meta.chainageOffsetM)
+            }
+        )
+        assertTrue("Expected >= 5,000 houses streamed for S6 window, got ${s6Window.houses.size}", s6Window.houses.size >= 5_000)
+        assertTrue("Expected >= 1,500 roads streamed for S6 window, got ${s6Window.roads.size}", s6Window.roads.size >= 1_500)
+    }
 }

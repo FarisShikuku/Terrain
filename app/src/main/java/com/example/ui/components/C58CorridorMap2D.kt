@@ -68,6 +68,7 @@ fun C58CorridorMap2D(
     lakeLevelAslM: Float,
     demSourceLabel: String,
     routeCode: String = "C58",
+    testTagPrefix: String = "c58",
     onPan: (dxPx: Float, dyPx: Float, canvasW: Float) -> Unit,
     onZoom: (factor: Float) -> Unit,
     onTapInspect: (tapX: Float, tapY: Float, canvasW: Float, canvasH: Float) -> Unit,
@@ -194,12 +195,20 @@ fun C58CorridorMap2D(
         )
         val infra = ArrayList<C58ExtractedPoi>(bundle.pois.size / 2)
         val landmarks = ArrayList<C58LandmarkCandidate>(bundle.pois.size + 128)
-        val seenNames = ArrayList<Triple<String, Double, Double>>()
+        val seenNames = HashMap<String, ArrayList<Pair<Double, Double>>>()
 
         fun isDupNearby(name: String, e: Double, n: Double): Boolean {
             val nl = name.trim().lowercase()
             if (nl.isEmpty()) return false
-            return seenNames.any { (sn, se, snn) -> sn == nl && hypot(se - e, snn - n) <= 180.0 }
+            val coords = seenNames[nl] ?: return false
+            return coords.any { (se, snn) -> hypot(se - e, snn - n) <= 180.0 }
+        }
+
+        fun recordSeen(name: String, e: Double, n: Double) {
+            val nl = name.trim().lowercase()
+            if (nl.isNotEmpty()) {
+                seenNames.getOrPut(nl) { ArrayList(2) }.add(e to n)
+            }
         }
 
         for (p in bundle.pois) {
@@ -216,9 +225,7 @@ fun C58CorridorMap2D(
                         isFromPoi = true
                     )
                 )
-                if (p.name.isNotBlank()) {
-                    seenNames.add(Triple(p.name.trim().lowercase(), p.coord.utmEast, p.coord.utmNorth))
-                }
+                recordSeen(p.name, p.coord.utmEast, p.coord.utmNorth)
             }
         }
 
@@ -237,9 +244,7 @@ fun C58CorridorMap2D(
                             isFromPoi = false
                         )
                     )
-                    if (label.isNotEmpty()) {
-                        seenNames.add(Triple(label.lowercase(), h.centroid.utmEast, h.centroid.utmNorth))
-                    }
+                    recordSeen(label, h.centroid.utmEast, h.centroid.utmNorth)
                 }
             }
         }
@@ -337,7 +342,7 @@ fun C58CorridorMap2D(
                     }
                 }
             }
-            .testTag("c58_2d_map_canvas")
+            .testTag("${testTagPrefix}_2d_map_canvas")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cw = size.width
@@ -354,7 +359,8 @@ fun C58CorridorMap2D(
             fun toScreenX(utmE: Double): Float = ((utmE - minE) * pxPerMeter).toFloat()
             fun toScreenY(utmN: Double): Float = ((maxN - utmN) * pxPerMeter).toFloat()
 
-            val isHighland = bundle.metadata.elevMinM >= 750f
+            val isTronaBasin = routeCode == "C58"
+            val isHighland = !isTronaBasin && bundle.metadata.elevMinM >= 750f
 
             // 1. Non-Box Masked Hypsometric + Hillshade + Bathymetric Raster (4 floats per pixel)
             if (showElevationRaster && raster != null && raster.cols >= 2 && raster.rows >= 2) {
@@ -362,7 +368,7 @@ fun C58CorridorMap2D(
                 val rRows = raster.rows
                 val cellEM = (raster.maxUtmE - raster.minUtmE) / (rCols - 1)
                 val cellNM = (raster.maxUtmN - raster.minUtmN) / (rRows - 1)
-                val eSpan = (raster.maxElevM - raster.minElevM).coerceAtLeast(15f)
+                val eSpan = (raster.maxElevM - raster.minElevM).coerceAtLeast(8f)
 
                 for (r in 0 until rRows - 1) {
                     val nBot = raster.minUtmN + r * cellNM
@@ -386,7 +392,7 @@ fun C58CorridorMap2D(
                                 c58BathymetricColor(waterDepth, hillshade)
                             } else {
                                 val t = ((elev - raster.minElevM) / eSpan).coerceIn(0f, 1f)
-                                c58HypsometricColor(elev, lakeLevelAslM, t, hillshade, isHighland)
+                                c58HypsometricColor(elev, lakeLevelAslM, t, hillshade, isHighland, isTronaBasin)
                             }
                             drawRect(
                                 color = cellColor,
@@ -480,16 +486,19 @@ fun C58CorridorMap2D(
             // 3. Topographic Contour Isolines (strictly clipped to insideCorridor == 1)
             if ((showContours || showWater) && raster != null && raster.cols >= 2 && raster.rows >= 2) {
                 if (showContours) {
-                    val contourStep = when {
+                    val elevSpan = (raster.maxElevM - raster.minElevM).coerceAtLeast(2f)
+                    val zoomMinStep = when {
                         viewWidthM <= 60f -> 0.5f
                         viewWidthM <= 200f -> 1.0f
-                        viewWidthM <= 1000f -> 5.0f
-                        viewWidthM <= 4500f -> 10.0f
+                        viewWidthM <= 550f -> 2.0f
+                        viewWidthM <= 1800f -> 5.0f
+                        viewWidthM <= 18_000f -> 10.0f
                         else -> 25.0f
                     }
+                    val contourStep = chooseC58AdaptiveContourStep(elevSpan, zoomMinStep)
                     drawCorridorContours(raster, contourStep, ::toScreenX, ::toScreenY)
                 }
-                if (showWater && !isHighland) {
+                if (showWater && isTronaBasin) {
                     drawCorridorSingleLevel(raster, lakeLevelAslM, Color(0xFF00F0FF), 2.5f, ::toScreenX, ::toScreenY)
                 }
             }
@@ -610,7 +619,7 @@ fun C58CorridorMap2D(
                     visibleHouseIdx.add(i)
                 }
 
-                // Stride only generic houses in ultra-dense wide urban overviews; always draw landmarks & compounds!
+                // Stride only generic houses in ultra-dense wide urban overviews; skip tiny generic houses at >65km span
                 val houseStride = if (viewWidthM > 5000f && visibleHouseIdx.size > 2200) {
                     (visibleHouseIdx.size / 1800).coerceAtLeast(2)
                 } else 1
@@ -621,6 +630,7 @@ fun C58CorridorMap2D(
                     val h = item.house
                     val isSel = selectedHouse?.osmId == h.osmId
                     val isLandmark = item.style.kind != GisLandmarkKind.GENERIC
+                    if (viewWidthM > 250_000f && !isSel && !isLandmark && !item.isCompound) continue
                     if (houseStride > 1 && (vi % houseStride != 0) && !isSel && !isLandmark && !item.isCompound) continue
 
                     val isLeft = h.centroid.lateralOffsetM < 0f
@@ -654,7 +664,7 @@ fun C58CorridorMap2D(
                         levels = h.levels
                     )
 
-                    if (viewWidthM <= 700f && h.hasFence && h.fencePolygon.size >= 3) {
+                    if (viewWidthM <= 900f && h.hasFence && h.fencePolygon.size >= 3) {
                         val fPoly = ArrayList<Offset>(h.fencePolygon.size)
                         for (fpt in h.fencePolygon) {
                             fPoly.add(Offset(toScreenX(fpt.utmEast), toScreenY(fpt.utmNorth)))
@@ -669,7 +679,7 @@ fun C58CorridorMap2D(
                             isSelected = isSel,
                             gateScreenPos = gScreen,
                             gateWidthPx = gWidthPx,
-                            showPosts = (viewWidthM <= 260f)
+                            showPosts = (viewWidthM <= 300f)
                         )
                         if (gScreen != null) {
                             drawPropertyGate2D(
@@ -700,11 +710,12 @@ fun C58CorridorMap2D(
 
                     val isSel = selectedRoad?.osmId == road.osmId
                     val isMajorRoad = road.highwayType in setOf(
+                        "motorway", "motorway_link",
                         "trunk", "trunk_link", "primary", "primary_link",
                         "secondary", "secondary_link", "tertiary", "tertiary_link"
                     )
-                    // Keep all major arterials + bridges/refs across all scales; only filter tiny minor alleys at full corridor view
-                    if (viewWidthM > 36_000f && !isMajorRoad && !road.isBridge && !road.isRoundabout && road.ref.isBlank() && !isSel && road.lengthM < 180f) continue
+                    if (viewWidthM > 350_000f && !isMajorRoad && !road.isBridge && road.ref.isBlank() && !isSel) continue
+                    if (viewWidthM > 120_000f && !isMajorRoad && !road.isBridge && !road.isRoundabout && road.ref.isBlank() && !isSel && road.lengthM < 60f) continue
 
                     val strokePx = max(2.0f, road.widthM * pxPerMeter * 0.78f).coerceAtMost(46f)
                     val screenPts = ArrayList<Offset>(road.nodes.size)
@@ -762,6 +773,8 @@ fun C58CorridorMap2D(
                 tryDrawKmBadge(ribbon.last(), endBadge, CyberCyan)
 
                 val kmStep = when {
+                    viewWidthM > 220_000f -> 100
+                    viewWidthM > 80_000f -> 50
                     viewWidthM > 28_000f -> 20
                     viewWidthM > 12_000f -> 10
                     else -> 5
@@ -991,7 +1004,9 @@ fun C58CorridorMap2D(
                 }
             }
 
-            // Bottom-Left Compact Corridor Legend
+            // Bottom-Left Hypsometric + Corridor Legend (Magadi parity)
+            val isCoastalWater = routeCode != "C58" && bundle.metadata.elevMinM < 750f
+            val waterPrefix = if (routeCode == "C58") "LAKE" else if (isCoastalWater) "SEA" else "ELEV"
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = DarkSurface.copy(alpha = 0.88f),
@@ -1005,13 +1020,26 @@ fun C58CorridorMap2D(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Box(modifier = Modifier.size(9.dp, 7.dp).background(CyberCyan))
+                    Box(modifier = Modifier.size(8.dp, 7.dp).background(Color(0xFF053D8F)))
+                    Box(modifier = Modifier.size(8.dp, 7.dp).background(Color(0xFF00B4D8)))
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp, 7.dp)
+                            .background(if (isCoastalWater) Color(0xFFD8CAA8) else Color(0xFFE5EAE6))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp, 7.dp)
+                            .background(if (routeCode == "C58") Color(0xFF9E6B47) else Color(0xFF3E7848))
+                    )
+                    Box(modifier = Modifier.size(8.dp, 7.dp).background(CyberCyan))
                     Text("L", fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = CyberCyan)
-                    Box(modifier = Modifier.size(9.dp, 7.dp).background(Color(0xFFFFD54F)))
+                    Box(modifier = Modifier.size(8.dp, 7.dp).background(Color(0xFFFFD54F)))
                     Text(routeCode, fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFFFD54F))
-                    Box(modifier = Modifier.size(9.dp, 7.dp).background(LaserOrange))
+                    Box(modifier = Modifier.size(8.dp, 7.dp).background(LaserOrange))
                     Text("R", fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = LaserOrange)
-                    Text("• $demSourceLabel", fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = TextSecondary)
+                    val levelTag = if (waterPrefix == "ELEV") "" else " $waterPrefix ${"%.1f".format(lakeLevelAslM)}m"
+                    Text("•$levelTag • $demSourceLabel", fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = TextSecondary)
                 }
             }
         }
@@ -1034,25 +1062,25 @@ fun C58CorridorMap2D(
                     onClick = { onZoom(1.50f) },
                     modifier = Modifier
                         .size(48.dp)
-                        .testTag("c58_map_zoom_in_btn")
+                        .testTag("${testTagPrefix}_map_zoom_in_btn")
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "Zoom In C58 Map", tint = CyberCyan)
+                    Icon(Icons.Default.Add, contentDescription = "Zoom In $routeCode Map", tint = CyberCyan)
                 }
                 IconButton(
                     onClick = { onZoom(0.66f) },
                     modifier = Modifier
                         .size(48.dp)
-                        .testTag("c58_map_zoom_out_btn")
+                        .testTag("${testTagPrefix}_map_zoom_out_btn")
                 ) {
-                    Icon(Icons.Default.Remove, contentDescription = "Zoom Out C58 Map", tint = CyberCyan)
+                    Icon(Icons.Default.Remove, contentDescription = "Zoom Out $routeCode Map", tint = CyberCyan)
                 }
                 IconButton(
                     onClick = onResetView,
                     modifier = Modifier
                         .size(48.dp)
-                        .testTag("c58_map_reset_btn")
+                        .testTag("${testTagPrefix}_map_reset_btn")
                 ) {
-                    Icon(Icons.Default.FilterCenterFocus, contentDescription = "Fit Active C58 Sector", tint = TextPrimary)
+                    Icon(Icons.Default.FilterCenterFocus, contentDescription = "Fit Active $routeCode Sector", tint = TextPrimary)
                 }
                 if (onToggleHideAllText != null) {
                     HorizontalDivider(
@@ -1063,7 +1091,7 @@ fun C58CorridorMap2D(
                         onClick = onToggleHideAllText,
                         modifier = Modifier
                             .size(48.dp)
-                            .testTag("c58_map_hide_text_btn")
+                            .testTag("${testTagPrefix}_map_hide_text_btn")
                     ) {
                         Icon(
                             imageVector = if (hideAllText) Icons.Default.Visibility else Icons.Default.VisibilityOff,
@@ -1086,34 +1114,61 @@ private fun c58BathymetricColor(depthM: Float, hillshade: Float): Color {
     return Color(r, g, b)
 }
 
+private fun lerpTriple(a: Triple<Float, Float, Float>, b: Triple<Float, Float, Float>, t: Float): Triple<Float, Float, Float> {
+    val k = t.coerceIn(0f, 1f)
+    return Triple(
+        a.first + (b.first - a.first) * k,
+        a.second + (b.second - a.second) * k,
+        a.third + (b.third - a.third) * k
+    )
+}
+
+private fun chooseC58AdaptiveContourStep(elevSpan: Float, zoomMinStep: Float): Float {
+    val effectiveMin = if (elevSpan < zoomMinStep * 7f) {
+        (elevSpan / 14f).coerceAtLeast(0.5f)
+    } else {
+        zoomMinStep
+    }
+    val target = max(effectiveMin, elevSpan / 22f)
+    val intervals = floatArrayOf(0.5f, 1f, 2f, 5f, 10f, 20f, 25f, 50f, 100f, 200f)
+    for (step in intervals) {
+        if (step >= target) return step
+    }
+    return intervals.last()
+}
+
 private fun c58HypsometricColor(
     elevM: Float,
     lakeLevelAslM: Float,
     norm: Float,
     hillshade: Float,
-    isHighland: Boolean = false
+    isHighland: Boolean = false,
+    isTronaBasin: Boolean = true
 ): Color {
-    val (r, g, b) = if (isHighland) {
-        when {
-            norm < 0.25f -> Triple(0.30f, 0.48f, 0.28f) // Valley & Nairobi National Park plains
-            norm < 0.55f -> Triple(0.45f, 0.49f, 0.27f) // Savannah / Lang'ata midslope
-            norm < 0.80f -> Triple(0.55f, 0.44f, 0.29f) // Suburban ochre / volcanic soil
-            else -> Triple(0.28f, 0.50f, 0.29f)         // Karen / Bomas upland forest canopy
-        }
-    } else {
-        when {
-            elevM <= lakeLevelAslM + 2.0f -> Triple(0.86f, 0.89f, 0.86f) // Trona crust
-            elevM < 850f -> Triple(0.60f, 0.55f, 0.36f)                   // Rift floor alkali scrub
-            elevM < 1250f -> Triple(0.45f, 0.49f, 0.27f)                  // Olorgesailie / Tinga savannah
-            elevM < 1600f -> Triple(0.58f, 0.43f, 0.28f)                  // Kwenia / Escarpment slope
-            else -> Triple(0.32f, 0.52f, 0.30f)                           // Highland forest & Bomas ridge
+    val (r, g, b) = when {
+        isTronaBasin && elevM <= lakeLevelAslM + 1.5f -> Triple(0.88f, 0.91f, 0.89f) // Shoreline Trona soda crust
+        isTronaBasin && elevM <= lakeLevelAslM + 8.0f -> Triple(0.66f, 0.62f, 0.42f) // Alkali basin terrace
+        !isTronaBasin && !isHighland && lakeLevelAslM < 50f && elevM <= lakeLevelAslM + 3.0f ->
+            Triple(0.84f, 0.79f, 0.64f) // Coastal coral sand foreshore
+        else -> {
+            // Magadi-style multi-stop hypsometric relief gradient driven smoothly by local viewport norm (0..1)
+            val stop0 = if (isTronaBasin) Triple(0.54f, 0.53f, 0.34f) else Triple(0.28f, 0.47f, 0.27f)
+            val stop1 = Triple(0.44f, 0.50f, 0.28f) // Savannah / midslope bench
+            val stop2 = Triple(0.62f, 0.44f, 0.28f) // Warm volcanic ochre escarpment
+            val stop3 = if (isHighland) Triple(0.42f, 0.48f, 0.31f) else Triple(0.52f, 0.43f, 0.36f) // Ridge flank
+            val stop4 = Triple(0.48f, 0.43f, 0.42f) // Basalt / rocky crest ridge
+            when {
+                norm < 0.28f -> lerpTriple(stop0, stop1, norm / 0.28f)
+                norm < 0.58f -> lerpTriple(stop1, stop2, (norm - 0.28f) / 0.30f)
+                norm < 0.82f -> lerpTriple(stop2, stop3, (norm - 0.58f) / 0.24f)
+                else -> lerpTriple(stop3, stop4, (norm - 0.82f) / 0.18f)
+            }
         }
     }
-    val mod = (0.72f + 0.32f * norm) * hillshade
     return Color(
-        red = (r * mod).coerceIn(0f, 1f),
-        green = (g * mod).coerceIn(0f, 1f),
-        blue = (b * mod).coerceIn(0f, 1f)
+        red = (r * hillshade).coerceIn(0f, 1f),
+        green = (g * hillshade).coerceIn(0f, 1f),
+        blue = (b * hillshade).coerceIn(0f, 1f)
     )
 }
 
@@ -1178,11 +1233,11 @@ private fun DrawScope.drawCorridorContours(
     val firstLevel = ceil(raster.minElevM / contourStep) * contourStep
     var level = firstLevel
     var guard = 0
-    while (level <= raster.maxElevM && guard < 42) {
+    while (level <= raster.maxElevM && guard < 80) {
         guard++
         val isIndex = abs(level - round(level / (contourStep * 5f)) * (contourStep * 5f)) < 0.05f
-        val lineColor = if (isIndex) Color(0xFFFFD54F).copy(alpha = 0.70f) else CyberCyan.copy(alpha = 0.34f)
-        val strokeW = if (isIndex) 1.7f else 0.9f
+        val lineColor = if (isIndex) Color(0xFFFFD54F).copy(alpha = 0.78f) else CyberCyan.copy(alpha = 0.42f)
+        val strokeW = if (isIndex) 1.9f else 1.0f
 
         for (r in 0 until rows - 1) {
             val n0 = raster.minUtmN + r * cellNM

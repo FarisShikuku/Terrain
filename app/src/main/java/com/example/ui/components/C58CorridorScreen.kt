@@ -102,8 +102,10 @@ fun C58CorridorScreen(
         setFullScreen(false)
     }
 
-    val bundle = c58ViewModel.activeBundle()
-    val isHighland = c58ViewModel.dataset.isHighland || bundle.metadata.elevMinM >= 750f
+    val bundle by c58ViewModel.corridorBundle.collectAsStateWithLifecycle()
+    val isNonMagadiWater = c58ViewModel.dataset != CorridorDatasetId.C58_MAGADI || bundle.metadata.elevMinM >= 750f
+    val showWaterLevelSlider = !isNonMagadiWater || c58ViewModel.dataset == CorridorDatasetId.A8_MOMBASA_MALABA
+    val isCoastalWater = c58ViewModel.dataset == CorridorDatasetId.A8_MOMBASA_MALABA
     val demResM = bundle.metadata.demResolutionM
     val demSourceLabel = when {
         demResM <= 12f -> "Terrarium ~9.5m DEM"
@@ -125,6 +127,7 @@ fun C58CorridorScreen(
                     selectedSector = selectedSector,
                     bundle = bundle,
                     showEnvSliders = showEnvSliders,
+                    canShowEnvSliders = showWaterLevelSlider,
                     canHideText = activeSubView != C58SubView.DATA_COORDS,
                     onFitSector = { c58ViewModel.fitSectorCamera() },
                     onReloadBinary = { c58ViewModel.reloadBinaryPack() },
@@ -141,10 +144,11 @@ fun C58CorridorScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val syncedSectors = bundle.metadata.extractedSectors.toSet()
+                    val allSynced = bundle.sectors.isNotEmpty() && bundle.sectors.all { it.index in syncedSectors }
                     C58SectorChip(
                         label = "ALL (${bundle.summary.totalLengthKm.roundToInt()}km)",
                         selected = selectedSector == 0,
-                        isSynced = syncedSectors.size == 10,
+                        isSynced = allSynced,
                         activeColor = CyberCyan,
                         testTag = "c58_sector_all",
                         onClick = { c58ViewModel.selectSector(0) }
@@ -171,7 +175,7 @@ fun C58CorridorScreen(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    C58SubView.values().forEach { sub ->
+                    listOf(C58SubView.MAP_2D, C58SubView.DATA_COORDS).forEach { sub ->
                         val isSel = activeSubView == sub
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -215,6 +219,8 @@ fun C58CorridorScreen(
                             showHouses = showHouses,
                             showPois = showPois,
                             showEnvSliders = showEnvSliders,
+                            showWaterLevelButton = showWaterLevelSlider,
+                            isCoastalWater = isCoastalWater,
                             onZoomPreset = { w, fitFull -> c58ViewModel.setZoomPreset(w, fitFull) },
                             onToggleGrid = { c58ViewModel.show1mGrid.value = !show1mGrid },
                             onToggleRaster = { c58ViewModel.showElevationRaster.value = !showElevationRaster },
@@ -228,13 +234,11 @@ fun C58CorridorScreen(
                             onToggleEnvSliders = { showEnvSliders = !showEnvSliders }
                         )
 
-                        AnimatedVisibility(visible = showEnvSliders) {
+                        AnimatedVisibility(visible = showEnvSliders && showWaterLevelSlider) {
                             C58LakeAndDepthBar(
-                                isHighland = isHighland,
+                                isCoastalWater = isCoastalWater,
                                 lakeLevelAslM = lakeLevelAslM,
-                                verticalExaggeration = verticalExaggeration,
-                                onLakeLevelChange = { c58ViewModel.setLakeLevel(it) },
-                                onVerticalExagChange = { c58ViewModel.setVerticalExaggeration(it) }
+                                onLakeLevelChange = { c58ViewModel.setLakeLevel(it) }
                             )
                         }
                     }
@@ -347,13 +351,11 @@ fun C58CorridorScreen(
                             onResetCamera = { c58ViewModel.reset3dCamera() }
                         )
 
-                        AnimatedVisibility(visible = showEnvSliders) {
+                        AnimatedVisibility(visible = showEnvSliders && showWaterLevelSlider) {
                             C58LakeAndDepthBar(
-                                isHighland = isHighland,
+                                isCoastalWater = isCoastalWater,
                                 lakeLevelAslM = lakeLevelAslM,
-                                verticalExaggeration = verticalExaggeration,
-                                onLakeLevelChange = { c58ViewModel.setLakeLevel(it) },
-                                onVerticalExagChange = { c58ViewModel.setVerticalExaggeration(it) }
+                                onLakeLevelChange = { c58ViewModel.setLakeLevel(it) }
                             )
                         }
                     }
@@ -384,7 +386,7 @@ fun C58CorridorScreen(
                         showGroundPiece = true,
                         groundPieceDatumASL = groundDatumAslM,
                         groundPieceUnitsPerMeter = sceneUnitsPerMeter3D,
-                        lakeLevelAslM = if (showWater && !isHighland) lakeLevelAslM else null,
+                        lakeLevelAslM = if (showWater && !isNonMagadiWater) lakeLevelAslM else null,
                         overlayBuildings3D = houses3d,
                         overlayRoadSegments3D = roads3d,
                         overlayRoadSymbols3D = symbols3d,
@@ -420,13 +422,11 @@ fun C58CorridorScreen(
                             onResetCamera = { c58ViewModel.reset3dCamera() }
                         )
 
-                        AnimatedVisibility(visible = showEnvSliders) {
+                        AnimatedVisibility(visible = showEnvSliders && showWaterLevelSlider) {
                             C58LakeAndDepthBar(
-                                isHighland = isHighland,
+                                isCoastalWater = isCoastalWater,
                                 lakeLevelAslM = lakeLevelAslM,
-                                verticalExaggeration = verticalExaggeration,
-                                onLakeLevelChange = { c58ViewModel.setLakeLevel(it) },
-                                onVerticalExagChange = { c58ViewModel.setVerticalExaggeration(it) }
+                                onLakeLevelChange = { c58ViewModel.setLakeLevel(it) }
                             )
                         }
                     }
@@ -457,7 +457,7 @@ fun C58CorridorScreen(
                         showGroundPiece = true,
                         groundPieceDatumASL = groundDatumAslM,
                         groundPieceUnitsPerMeter = sceneUnitsPerMeter3D,
-                        lakeLevelAslM = if (showWater && !isHighland) lakeLevelAslM else null,
+                        lakeLevelAslM = if (showWater && !isNonMagadiWater) lakeLevelAslM else null,
                         overlayBuildings3D = houses3d,
                         overlayRoadSegments3D = roads3d,
                         overlayRoadSymbols3D = symbols3d,
@@ -541,6 +541,7 @@ private fun C58StatusHeader(
     selectedSector: Int,
     bundle: C58CorridorBundle,
     showEnvSliders: Boolean,
+    canShowEnvSliders: Boolean,
     canHideText: Boolean,
     onFitSector: () -> Unit,
     onReloadBinary: () -> Unit,
@@ -606,17 +607,19 @@ private fun C58StatusHeader(
                     Icon(Icons.Default.Refresh, contentDescription = "Reload Binary Corridor Pack", tint = NeonLime)
                 }
 
-                IconButton(
-                    onClick = onToggleEnvSliders,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("c58_toggle_sliders_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "Toggle Lake & Terrain Sliders",
-                        tint = if (showEnvSliders) CyberCyan else TextSecondary
-                    )
+                if (canShowEnvSliders) {
+                    IconButton(
+                        onClick = onToggleEnvSliders,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("c58_toggle_sliders_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Toggle Water Level Slider",
+                            tint = if (showEnvSliders) CyberCyan else TextSecondary
+                        )
+                    }
                 }
 
                 if (canHideText) {
@@ -688,12 +691,12 @@ private fun C58SectorChip(
 
 @Composable
 private fun C58LakeAndDepthBar(
-    isHighland: Boolean,
+    isCoastalWater: Boolean,
     lakeLevelAslM: Float,
-    verticalExaggeration: Float,
-    onLakeLevelChange: (Float) -> Unit,
-    onVerticalExagChange: (Float) -> Unit
+    onLakeLevelChange: (Float) -> Unit
 ) {
+    val sliderMin = if (isCoastalWater) -2f else 594f
+    val sliderMax = if (isCoastalWater) 15f else 620f
     Surface(
         color = DarkSurface,
         border = BorderStroke(1.dp, DarkSurfaceHighlight),
@@ -702,59 +705,31 @@ private fun C58LakeAndDepthBar(
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 2.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 2.dp)
         ) {
-            if (!isHighland) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "LAKE LEVEL: ${"%.1f".format(lakeLevelAslM)}m ASL",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = CyberCyan
-                    )
-                    Slider(
-                        value = lakeLevelAslM.coerceIn(594f, 620f),
-                        onValueChange = onLakeLevelChange,
-                        valueRange = 594f..620f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = CyberCyan,
-                            activeTrackColor = CyberCyan,
-                            inactiveTrackColor = DarkSurfaceElevated
-                        ),
-                        modifier = Modifier
-                            .height(32.dp)
-                            .testTag("c58_lake_level_slider")
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "TERRAIN DEPTH: ${"%.1f".format(verticalExaggeration)}×",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    color = LaserOrange
-                )
-                Slider(
-                    value = verticalExaggeration.coerceIn(1.0f, 4.5f),
-                    onValueChange = onVerticalExagChange,
-                    valueRange = 1.0f..4.5f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = LaserOrange,
-                        activeTrackColor = LaserOrange,
-                        inactiveTrackColor = DarkSurfaceElevated
-                    ),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .testTag("c58_terrain_depth_slider")
-                )
-            }
+            Text(
+                text = "${if (isCoastalWater) "SEA LEVEL" else "LAKE LEVEL"}: ${"%.1f".format(lakeLevelAslM)}m ASL",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = CyberCyan
+            )
+            Slider(
+                value = lakeLevelAslM.coerceIn(sliderMin, sliderMax),
+                onValueChange = onLakeLevelChange,
+                valueRange = sliderMin..sliderMax,
+                colors = SliderDefaults.colors(
+                    thumbColor = CyberCyan,
+                    activeTrackColor = CyberCyan,
+                    inactiveTrackColor = DarkSurfaceElevated
+                ),
+                modifier = Modifier
+                    .height(32.dp)
+                    .testTag("c58_lake_level_slider")
+            )
         }
     }
 }
@@ -773,6 +748,8 @@ private fun C58MapToolbar(
     showHouses: Boolean,
     showPois: Boolean,
     showEnvSliders: Boolean,
+    showWaterLevelButton: Boolean,
+    isCoastalWater: Boolean,
     onZoomPreset: (Float, Boolean) -> Unit,
     onToggleGrid: () -> Unit,
     onToggleRaster: () -> Unit,
@@ -806,7 +783,9 @@ private fun C58MapToolbar(
                 onZoomPreset(wM, idx == 0)
             }
         }
-        C58TogglePill("Lake/Depth", showEnvSliders, CyberCyan, "c58_layer_env_sliders", onToggleEnvSliders)
+        if (showWaterLevelButton) {
+            C58TogglePill(if (isCoastalWater) "Sea Level" else "Lake Level", showEnvSliders, CyberCyan, "c58_layer_env_sliders", onToggleEnvSliders)
+        }
         C58TogglePill("±1.5km Ribbon", showCorridorBounds, CyberCyan, "c58_layer_ribbon", onToggleBounds)
         C58TogglePill("Houses", showHouses, LaserOrange, "c58_layer_houses", onToggleHouses)
         C58TogglePill("Roads", showRoads, LaserOrange, "c58_layer_roads", onToggleRoads)
@@ -939,18 +918,6 @@ private fun C58CellTelemetryCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Button(
-                onClick = onOpen3d1m,
-                colors = ButtonDefaults.buttonColors(containerColor = CyberCyan.copy(alpha = 0.22f)),
-                border = BorderStroke(1.dp, CyberCyan),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("c58_view_in_3d_1m_btn")
-            ) {
-                Text("3D 1M", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
             }
         }
     }

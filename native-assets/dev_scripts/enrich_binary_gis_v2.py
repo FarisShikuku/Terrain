@@ -1622,7 +1622,10 @@ def upgrade_magt_to_v2(
 
 # ── Upgrade C58B -> v2 ───────────────────────────────────────────────────────────
 
-def upgrade_c58_to_v2(path: str) -> None:
+def upgrade_c58_to_v2(
+    path: str,
+    extra_road_segs_utm: Optional[List[Tuple[float, float, float, float, float]]] = None,
+) -> None:
     data = open(path, "rb").read()
     pos = 0
 
@@ -1711,6 +1714,10 @@ def upgrade_c58_to_v2(path: str) -> None:
         sec_i, elev = rd("<Bf")
         pt = rpt4()
         pois.append((nid, pname, cat, sec_i, elev, pt))
+
+    if extra_road_segs_utm:
+        for e0, n0, e1, n1, hw in extra_road_segs_utm:
+            road_segs.append((e0 - ref_e, n0 - ref_n, e1 - ref_e, n1 - ref_n, hw))
 
     print(f"[C58B] Indexing {len(road_segs)} road segments and {len(houses_raw)} houses...", flush=True)
     road_index = RoadSpatialIndex(road_segs)

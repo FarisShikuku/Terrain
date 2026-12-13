@@ -138,7 +138,7 @@ fun MagadiTownScreen(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    MagadiSubView.values().forEach { sub ->
+                    listOf(MagadiSubView.MAP_2D, MagadiSubView.DATA_COORDS).forEach { sub ->
                         val isSelected = activeSubView == sub
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -649,28 +649,6 @@ private fun MagadiLakeAndDepthBar(
                         .testTag("magadi_lake_level_slider")
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "TERRAIN DEPTH: ${"%.1f".format(verticalExaggeration)}×",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    color = LaserOrange
-                )
-                Slider(
-                    value = verticalExaggeration.coerceIn(1.0f, 4.5f),
-                    onValueChange = onVerticalExagChange,
-                    valueRange = 1.0f..4.5f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = LaserOrange,
-                        activeTrackColor = LaserOrange,
-                        inactiveTrackColor = DarkSurfaceElevated
-                    ),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .testTag("magadi_terrain_depth_slider")
-                )
-            }
         }
     }
 }
@@ -736,7 +714,7 @@ private fun MagadiMapToolbar(
                     onClick = { onZoomPreset(wM) }
                 )
             }
-            ToggleChipPill(if (isCoastal) "Sea/Depth" else "Lake/Depth", showEnvSliders, CyberCyan, "magadi_layer_env_sliders", onToggleEnvSliders)
+            ToggleChipPill(if (isCoastal) "Sea Level" else "Lake Level", showEnvSliders, CyberCyan, "magadi_layer_env_sliders", onToggleEnvSliders)
             ToggleChipPill("Water", showWater, CyberCyan, "magadi_layer_water", onToggleWater)
             ToggleChipPill("1m Grid", show1mGrid, CyberCyan, "magadi_layer_grid", onToggleGrid)
             ToggleChipPill("DEM", showElevationRaster, CyberCyan, "magadi_layer_dem", onToggleRaster)
@@ -888,18 +866,6 @@ private fun MagadiCellTelemetryCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Button(
-                onClick = onOpen3d1m,
-                colors = ButtonDefaults.buttonColors(containerColor = CyberCyan.copy(alpha = 0.22f)),
-                border = BorderStroke(1.dp, CyberCyan),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("magadi_view_in_3d_1m_btn")
-            ) {
-                Text("3D 1M", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
             }
         }
     }

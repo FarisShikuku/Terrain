@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.engine.NativeEngineBridge
 import com.example.model.*
 import com.example.ui.theme.*
+import com.example.viewmodel.A8CorridorViewModel
 import com.example.viewmodel.LangataRoadViewModel
 import com.example.viewmodel.MombasaBlocksViewModel
 import kotlinx.coroutines.delay
@@ -290,6 +291,30 @@ fun TerrainProceduralScreen(
                     }
                 }
 
+                val isA8MapActive = activeTerrainMap == "A8_CORRIDOR_3KM"
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isA8MapActive) LaserOrange.copy(alpha = 0.24f) else DarkSurface,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (isA8MapActive) LaserOrange else GlowingCyanBorder
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable { activeTerrainMap = "A8_CORRIDOR_3KM" }
+                        .testTag("terrain_switch_a8_corridor_3km")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "ROUTE A8 MOMBASA–MALABA",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (isA8MapActive) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (isA8MapActive) LaserOrange else CyberCyan
+                        )
+                    }
+                }
+
                 val isCorridorActive = activeTerrainMap == "MAGADI_50KM"
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -368,6 +393,15 @@ fun TerrainProceduralScreen(
         } else if (activeTerrainMap == "MOMBASA_BLOCKS") {
             MagadiTownScreen(
                 magadiViewModel = viewModel<MombasaBlocksViewModel>(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                isFullScreenMap = isFullScreenMap,
+                onToggleFullScreenMap = onToggleFullScreenMap
+            )
+        } else if (activeTerrainMap == "A8_CORRIDOR_3KM") {
+            A8CorridorScreen(
+                a8ViewModel = viewModel<A8CorridorViewModel>(),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),

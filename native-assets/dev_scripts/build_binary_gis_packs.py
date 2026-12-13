@@ -88,7 +88,7 @@ def latlon_to_utm37s(lat: float, lon: float) -> Tuple[float, float]:
             + (61.0 - 58.0 * t_val + t_val * t_val + 600.0 * c_val - 330.0 * WGS84_EP2) * (a_val ** 6) / 720.0
         )
     )
-    northing = (10000000.0 + northing_raw) if lat < 0.0 else northing_raw
+    northing = 10000000.0 + northing_raw
     return easting, northing
 
 

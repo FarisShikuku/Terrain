@@ -28,6 +28,15 @@ enum class CorridorDatasetId(
         defaultLakeLevelAslM = 1672.0f,
         isHighland = true,
         exportPrefix = "langata_road"
+    ),
+    A8_MOMBASA_MALABA(
+        corridorId = 2,
+        binaryAssetPath = "terrain_grid/a8_corridor_manifest.json",
+        routeName = "Route A8 (Mombasa-Malaba • ±1.5 km Non-Box Corridor)",
+        routeCode = "A8",
+        defaultLakeLevelAslM = 0.4f,
+        isHighland = false,
+        exportPrefix = "route_a8"
     )
 }
 
@@ -79,11 +88,12 @@ data class C58RibbonVertex(
 )
 
 data class C58SectorSpec(
-    val index: Int, // 1..10 (0 means FULL C58 CORRIDOR)
+    val index: Int, // 1..10 (0 means FULL CORRIDOR)
     val shortLabel: String,
     val title: String,
     val startChainageM: Double,
-    val endChainageM: Double
+    val endChainageM: Double,
+    val roadClass: String = ""
 )
 
 data class C58ExtractedRoad(

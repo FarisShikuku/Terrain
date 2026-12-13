@@ -206,7 +206,6 @@ open class MagadiTownViewModel(
                 )
             }
             refreshRasterOverlay()
-            rebuild3dScene()
         }
     }
 
@@ -222,12 +221,16 @@ open class MagadiTownViewModel(
         repo.syncLakeLevelToCpp(clamped, waterPolys)
         _inspectedCell.value = repo.inspect1mCell(_inspectedCell.value.xM, _inspectedCell.value.yM)
         refreshRasterOverlay()
-        rebuild3dScene()
+        if (_activeSubView.value == MagadiSubView.TERRAIN_3D || _activeSubView.value == MagadiSubView.SPLIT_VIEW) {
+            rebuild3dScene()
+        }
     }
 
     fun setVerticalExaggeration(v: Float) {
         _verticalExaggeration.value = v.coerceIn(0.8f, 5.0f)
-        rebuild3dScene()
+        if (_activeSubView.value == MagadiSubView.TERRAIN_3D || _activeSubView.value == MagadiSubView.SPLIT_VIEW) {
+            rebuild3dScene()
+        }
     }
 
     fun setSubView(view: MagadiSubView) {
@@ -287,7 +290,7 @@ open class MagadiTownViewModel(
             _activeSubView.value = MagadiSubView.MAP_2D
         }
         refreshRasterOverlay()
-        if (_terrain3dMode.value == "WINDOW_1M" || _activeSubView.value != MagadiSubView.MAP_2D) {
+        if (_activeSubView.value == MagadiSubView.TERRAIN_3D || _activeSubView.value == MagadiSubView.SPLIT_VIEW) {
             rebuild3dScene()
         }
     }
@@ -334,8 +337,10 @@ open class MagadiTownViewModel(
             }
         }
 
-        if (_terrain3dMode.value == "WINDOW_1M") {
-            rebuild3dScene()
+        if (_activeSubView.value == MagadiSubView.TERRAIN_3D || _activeSubView.value == MagadiSubView.SPLIT_VIEW) {
+            if (_terrain3dMode.value == "WINDOW_1M") {
+                rebuild3dScene()
+            }
         }
     }
 
@@ -437,8 +442,8 @@ open class MagadiTownViewModel(
                 val minY = (_viewCenterYM.value - hM * 0.5f).coerceIn(0f, max(1f, bh - 1f))
                 val maxY = (_viewCenterYM.value + hM * 0.5f).coerceIn(minY + 1f, bh)
 
-                val cols = 64
-                val rows = (cols * ((maxY - minY) / (maxX - minX))).roundToInt().coerceIn(32, 88)
+                val cols = 96
+                val rows = (cols * ((maxY - minY) / (maxX - minX))).roundToInt().coerceIn(48, 136)
                 val data = NativeEngineBridge.nativeSampleMagadiTownRaster(engineId, minX, maxX, minY, maxY, cols, rows)
                 if (data.size >= cols * rows * 3) {
                     var minE = Float.MAX_VALUE

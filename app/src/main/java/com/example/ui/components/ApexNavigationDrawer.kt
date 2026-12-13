@@ -74,7 +74,7 @@ fun ApexDrawerContent(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "Binary Datasets & Terrain Engine",
+                                text = "Binary Datasets & Elevation Maps",
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = CyberCyan
@@ -88,9 +88,9 @@ fun ApexDrawerContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        TechPill(text = "BIN v3", color = NeonLime)
-                        TechPill(text = "4 BINARY DATASETS", color = LaserOrange)
-                        TechPill(text = "TERRAIN C++", color = HologramBlue)
+                        TechPill(text = "BIN v4", color = NeonLime)
+                        TechPill(text = "5 BINARY DATASETS", color = LaserOrange)
+                        TechPill(text = "2D TERRAIN", color = HologramBlue)
                     }
                 }
             }
@@ -150,6 +150,17 @@ fun ApexDrawerContent(
             )
 
             DrawerItemCard(
+                title = "Route A8 Mombasa–Malaba",
+                subtitle = "Combined ~950km Ribbon • A8/E & A8N",
+                emoji = "🛣️",
+                badge = "A8 Corridor",
+                badgeColor = LaserOrange,
+                isSelected = currentView == MainAppView.A8_CORRIDOR_3KM,
+                testTag = "drawer_item_a8_corridor_3km",
+                onClick = { onSelectView(MainAppView.A8_CORRIDOR_3KM) }
+            )
+
+            DrawerItemCard(
                 title = "Magadi & C58 Binary Data",
                 subtitle = "10km Corridor Ribbon & 25 Terrain Chunks",
                 emoji = "🗺️",
@@ -158,28 +169,6 @@ fun ApexDrawerContent(
                 isSelected = currentView == MainAppView.KENYA_GRID_VIEW,
                 testTag = "drawer_item_kenya_grid",
                 onClick = { onSelectView(MainAppView.KENYA_GRID_VIEW) }
-            )
-
-            DrawerItemCard(
-                title = "Procedural Terrain",
-                subtitle = "Magadi 50km Terrain, Contours & CDLOD",
-                emoji = "⛰️",
-                badge = "C++ Engine",
-                badgeColor = CyberCyan,
-                isSelected = currentView == MainAppView.TERRAIN_VIEW,
-                testTag = "drawer_item_terrain",
-                onClick = { onSelectView(MainAppView.TERRAIN_VIEW) }
-            )
-
-            DrawerItemCard(
-                title = "Road Network System",
-                subtitle = "C++ Bridges, Splines, Lanes & Shaders",
-                emoji = "🛣️",
-                badge = "Spline 3D",
-                badgeColor = NeonLime,
-                isSelected = currentView == MainAppView.ROAD_VIEW,
-                testTag = "drawer_item_road",
-                onClick = { onSelectView(MainAppView.ROAD_VIEW) }
             )
 
             Spacer(modifier = Modifier.weight(1f))
@@ -201,7 +190,7 @@ fun ApexDrawerContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Binary Datasets Ready • Magadi, C58, Lang'ata & Mombasa",
+                        text = "Binary Datasets Ready • Magadi, C58, Lang'ata, Mombasa & A8",
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         color = TextSecondary
