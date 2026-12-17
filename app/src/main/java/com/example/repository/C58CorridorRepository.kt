@@ -316,23 +316,44 @@ class C58CorridorRepository(
 
     suspend fun loadBinaryAssetBundle(): C58CorridorBundle? = withContext(Dispatchers.IO) {
         if (dataset.binaryAssetPath.endsWith(".json")) {
-            val skeleton = loadA8Skeleton() ?: return@withContext null
-            val sec1 = skeleton.baseBundle.sectors.firstOrNull()
-            val maxM = sec1?.endChainageM ?: 35_000.0
-            val firstSegs = skeleton.segments.filter { it.chainageOffsetM <= maxM }.take(2)
-            val viewE = firstSegs.firstOrNull()?.centerUtmE ?: skeleton.baseBundle.summary.minUtmEast
-            val viewN = firstSegs.firstOrNull()?.centerUtmN ?: skeleton.baseBundle.summary.minUtmNorth
-            return@withContext loadA8WindowBundle(
-                skeleton = skeleton,
-                viewMinE = viewE - 20_000.0,
-                viewMaxE = viewE + 20_000.0,
-                viewMinN = viewN - 20_000.0,
-                viewMaxN = viewN + 20_000.0,
-                viewCenterE = viewE,
-                viewCenterN = viewN,
-                selectedSector = 1,
-                maxSegments = 2
-            ).bundle
+            val manifestText = openAssetTextWithFallback(dataset.binaryAssetPath)
+                ?: return@withContext null
+            val manifest = parseA8ManifestJson(manifestText)
+            if (manifest.segments.isEmpty()) return@withContext null
+
+            if (dataset == CorridorDatasetId.A8_MOMBASA_MALABA || manifest.segments.size > 6) {
+                val skeleton = loadA8Skeleton() ?: return@withContext null
+                val sec1 = skeleton.baseBundle.sectors.firstOrNull()
+                val maxM = sec1?.endChainageM ?: 35_000.0
+                val firstSegs = skeleton.segments.filter { it.chainageOffsetM <= maxM }.take(2)
+                val viewE = firstSegs.firstOrNull()?.centerUtmE ?: skeleton.baseBundle.summary.minUtmEast
+                val viewN = firstSegs.firstOrNull()?.centerUtmN ?: skeleton.baseBundle.summary.minUtmNorth
+                return@withContext loadA8WindowBundle(
+                    skeleton = skeleton,
+                    viewMinE = viewE - 20_000.0,
+                    viewMaxE = viewE + 20_000.0,
+                    viewMinN = viewN - 20_000.0,
+                    viewMaxN = viewN + 20_000.0,
+                    viewCenterE = viewE,
+                    viewCenterN = viewN,
+                    selectedSector = 1,
+                    maxSegments = 2
+                ).bundle
+            }
+
+            val merged = mergeC58SegmentStreamUnified(
+                segmentSequence = manifest.segments.asSequence().mapNotNull { seg ->
+                    readSegmentBytes(seg.assetPath)
+                },
+                dataset = dataset,
+                manifestSections = manifest.sections,
+                combinedRouteName = dataset.routeName
+            ) ?: return@withContext null
+            cachedCenterlineLatLon = merged.centerlineLatLon
+            cachedRibbon = merged.ribbon
+            cachedSummary = merged.summary
+            syncBundleToCpp(merged, ByteArray(0))
+            return@withContext merged
         }
 
         val bytes = try {
@@ -720,7 +741,7 @@ class C58CorridorRepository(
 
     companion object {
         const val BINARY_ASSET_PATH = "terrain_grid/c58_corridor_3km.bin"
-        const val LANGATA_BINARY_ASSET_PATH = "terrain_grid/langata_road_3km.bin"
+        const val LANGATA_BINARY_ASSET_PATH = "terrain_grid/langata_road_manifest.json"
         private const val HALF_WIDTH_M = 1500.0
 
         private const val WGS84_A = 6378137.0
@@ -2282,7 +2303,7 @@ class C58CorridorRepository(
                 }
             }
             return C58DemGrid(
-                source = "Terrarium ~19m/px Unified A8 DEM (${uCols}x$targetRows -> 1m C++ Bicubic)",
+                source = "Terrarium ~${if (demResolutionM < 12f) "9.5" else "19"}m/px Unified Corridor DEM (${uCols}x$targetRows -> 1m C++ Bicubic)",
                 nativeResolutionM = demResolutionM,
                 uCols = uCols,
                 vRows = targetRows,

@@ -1,0 +1,153 @@
+{
+  "corridor": "Lang'ata Road (Nairobi \u2022 \u00b11.5 km Non-Box Corridor)",
+  "corridor_id": 1,
+  "half_width_m": 1500.0,
+  "total_length_km": 15.524,
+  "sections": [
+    {
+      "index": 1,
+      "short_label": "S1 (0-2km)",
+      "title": "Karen Roundabout -> Miotoni",
+      "road_class": "KC1 / Lang'ata Rd West",
+      "start_km": 0.0,
+      "end_km": 1.552
+    },
+    {
+      "index": 2,
+      "short_label": "S2 (2-3km)",
+      "title": "Mukoma -> Tangaza",
+      "road_class": "Lang'ata Rd / Magadi Jn",
+      "start_km": 1.552,
+      "end_km": 3.105
+    },
+    {
+      "index": 3,
+      "short_label": "S3 (3-5km)",
+      "title": "Galleria -> Bomas of Kenya",
+      "road_class": "Lang'ata Rd / Forest Edge",
+      "start_km": 3.105,
+      "end_km": 4.657
+    },
+    {
+      "index": 4,
+      "short_label": "S4 (5-6km)",
+      "title": "KWS Gate -> Hardy Estate",
+      "road_class": "KWS / Safari Walk",
+      "start_km": 4.657,
+      "end_km": 6.209
+    },
+    {
+      "index": 5,
+      "short_label": "S5 (6-8km)",
+      "title": "Uhuru Gardens -> S. Bypass",
+      "road_class": "Southern Bypass Interchange",
+      "start_km": 6.209,
+      "end_km": 7.762
+    },
+    {
+      "index": 6,
+      "short_label": "S6 (8-9km)",
+      "title": "Carnivore -> Nairobi Dam",
+      "road_class": "Nairobi Dam / Uhuru Gardens",
+      "start_km": 7.762,
+      "end_km": 9.314
+    },
+    {
+      "index": 7,
+      "short_label": "S7 (9-11km)",
+      "title": "Wilson Airport -> Aerodrome",
+      "road_class": "Wilson Airport / South C",
+      "start_km": 9.314,
+      "end_km": 10.867
+    },
+    {
+      "index": 8,
+      "short_label": "S8 (11-12km)",
+      "title": "T-Mall -> Mai Mahiu Rd",
+      "road_class": "Mbagathi Way / T-Mall",
+      "start_km": 10.867,
+      "end_km": 12.419
+    },
+    {
+      "index": 9,
+      "short_label": "S9 (12-14km)",
+      "title": "Madaraka -> Strathmore",
+      "road_class": "Madaraka / Ole Sangale",
+      "start_km": 12.419,
+      "end_km": 13.971
+    },
+    {
+      "index": 10,
+      "short_label": "S10 (14-16km)",
+      "title": "Nyayo -> Lusaka Roundabout",
+      "road_class": "Mombasa Rd / Lusaka Jn",
+      "start_km": 13.971,
+      "end_km": 15.524
+    }
+  ],
+  "segments": [
+    {
+      "index": 1,
+      "label": "Lang'ata Seg 01",
+      "title": "Lang'ata Road Seg 01 (0.0-7.0km): Karen Roundabout -> S. Bypass (\u00b11.5 km)",
+      "asset_path": "terrain_grid/langata_road_seg_01.bin",
+      "byte_size": 3405860,
+      "start_km": 0.0,
+      "end_km": 7.0,
+      "length_km": 7.0,
+      "sector_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "road_count": 1668,
+      "house_count": 9865,
+      "water_count": 25,
+      "waterway_count": 4,
+      "poi_count": 405
+    },
+    {
+      "index": 2,
+      "label": "Lang'ata Seg 02",
+      "title": "Lang'ata Road Seg 02 (7.0-12.0km): Uhuru Gardens -> Mai Mahiu Rd (\u00b11.5 km)",
+      "asset_path": "terrain_grid/langata_road_seg_02.bin",
+      "byte_size": 3281485,
+      "start_km": 7.0,
+      "end_km": 12.0,
+      "length_km": 5.0,
+      "sector_ids": [
+        5,
+        6,
+        7,
+        8
+      ],
+      "road_count": 1085,
+      "house_count": 10812,
+      "water_count": 6,
+      "waterway_count": 20,
+      "poi_count": 2181
+    },
+    {
+      "index": 3,
+      "label": "Lang'ata Seg 03",
+      "title": "Lang'ata Road Seg 03 (12.0-15.5km): T-Mall -> Lusaka Roundabout (\u00b11.5 km)",
+      "asset_path": "terrain_grid/langata_road_seg_03.bin",
+      "byte_size": 3299968,
+      "start_km": 12.0,
+      "end_km": 15.524,
+      "length_km": 3.524,
+      "sector_ids": [
+        8,
+        9,
+        10
+      ],
+      "road_count": 2281,
+      "house_count": 10255,
+      "water_count": 4,
+      "waterway_count": 19,
+      "poi_count": 1026
+    }
+  ]
+}

@@ -376,9 +376,36 @@ class BinaryGisEnrichmentV2Test {
 
     @Test
     fun testLangataRoadCorridorBinaryV3EnrichmentAndZeroRoadCollisions() {
-        val binFile = resolveAssetFile("langata_road_3km.bin")
-        val bundle = C58CorridorRepository.parseBinaryBytes(binFile.readBytes(), CorridorDatasetId.LANGATA_NAIROBI)
+        val manifestFile = resolveAssetFile("langata_road_manifest.json")
+        val manifest = C58CorridorRepository.parseA8ManifestJson(manifestFile.readText())
+        assertTrue("Expected >= 2 Lang'ata segments, got ${manifest.segments.size}", manifest.segments.size >= 2)
+        assertEquals("Expected 10 named sections for Lang'ata corridor", 10, manifest.sections.size)
+
+        val bundle = C58CorridorRepository.mergeC58SegmentStreamUnified(
+            segmentSequence = manifest.segments.asSequence().map { seg ->
+                val filename = seg.assetPath.substringAfterLast('/')
+                val binFile = resolveAssetFile(filename)
+                val byteSize = binFile.length()
+                assertTrue(
+                    "Lang'ata segment ${seg.label} (${filename}) exceeds 5 MB limit: $byteSize bytes",
+                    byteSize in 1L..5_000_000L
+                )
+                assertEquals(
+                    "Manifest byte_size mismatch for ${filename}",
+                    seg.byteSize,
+                    byteSize
+                )
+                val raw = binFile.readBytes()
+                assertEquals("Expected C58B header for ${filename}", "C58B", String(raw, 0, 4, Charsets.US_ASCII))
+                raw
+            },
+            dataset = CorridorDatasetId.LANGATA_NAIROBI,
+            manifestSections = manifest.sections,
+            combinedRouteName = CorridorDatasetId.LANGATA_NAIROBI.routeName
+        ) ?: error("Failed to stream-merge Lang'ata segments")
+
         assertTrue("Expected Lang'ata metadata binary flag", bundle.metadata.isBinaryServed)
+        assertEquals("Expected 10 unified sectors in Lang'ata bundle", 10, bundle.sectors.size)
         assertTrue(
             "Expected Nairobi highland elevMinM in 1550..1720m, got ${bundle.metadata.elevMinM}",
             bundle.metadata.elevMinM in 1550f..1720f

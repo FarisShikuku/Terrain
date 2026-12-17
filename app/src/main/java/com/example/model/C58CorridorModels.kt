@@ -22,7 +22,7 @@ enum class CorridorDatasetId(
     ),
     LANGATA_NAIROBI(
         corridorId = 1,
-        binaryAssetPath = "terrain_grid/langata_road_3km.bin",
+        binaryAssetPath = "terrain_grid/langata_road_manifest.json",
         routeName = "Lang'ata Road (Nairobi • ±1.5 km Non-Box Corridor)",
         routeCode = "UCB2",
         defaultLakeLevelAslM = 1672.0f,
